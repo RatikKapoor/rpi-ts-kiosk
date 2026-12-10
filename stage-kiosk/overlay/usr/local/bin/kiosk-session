@@ -1,0 +1,32 @@
+#!/bin/bash
+#
+# Runs as the `kiosk` user (kiosk.service). Starts cage — a Wayland kiosk
+# compositor that hosts exactly one fullscreen client — with Chromium on the
+# local splash page. When Chromium exits, cage exits, and systemd restarts both.
+set -eu
+
+. /etc/kiosk/kiosk.env
+. /etc/kiosk/site.env
+
+[ -n "${KIOSK_URL:-}" ] || { echo "kiosk-session: KIOSK_URL is unset" >&2; exit 1; }
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/kiosk-xdg}"
+export XCURSOR_PATH=/usr/share/icons
+export XDG_CACHE_HOME="${HOME:-/var/lib/kiosk}/.cache"
+
+# Do not hand Chromium a "connection refused" page: wait for the splash server
+# to accept connections first (it is Wanted but not Required, so it may still
+# be starting).
+for _ in $(seq 1 30); do
+	if (exec 3<>"/dev/tcp/127.0.0.1/${KIOSK_SPLASH_PORT}") 2>/dev/null; then
+		exec 3>&-
+		break
+	fi
+	sleep 1
+done
+
+# shellcheck disable=SC2086 # KIOSK_CHROMIUM_FLAGS is an intentionally split list
+exec /usr/bin/cage -d -m "${KIOSK_MONITOR_MODE}" -- /usr/bin/chromium \
+	--user-data-dir="${KIOSK_PROFILE_DIR}" \
+	${KIOSK_CHROMIUM_FLAGS} \
+	"${KIOSK_SPLASH_URL}"

@@ -1,0 +1,39 @@
+#!/bin/sh
+#
+# Runs as root (kiosk-tailscale-up.service). Authenticates this node with the
+# auth key baked in at build time, retrying while Wi-Fi or DNS is still coming
+# up. Exits 0 when there is no key, so a Wi-Fi-only image still boots to the
+# kiosk.
+set -eu
+
+. /etc/kiosk/site.env
+
+KEY=/etc/tailscale/authkey
+if [ ! -s "$KEY" ]; then
+	echo "kiosk-tailscale-up: no auth key at $KEY; tailnet left unconfigured" >&2
+	exit 0
+fi
+
+TS_HOSTNAME="${TS_HOSTNAME:-$(hostname)}"
+attempt=0
+
+while :; do
+	attempt=$((attempt + 1))
+	if /usr/bin/tailscale up \
+		--auth-key="file:${KEY}" \
+		--hostname="${TS_HOSTNAME}" \
+		--accept-dns="${TS_ACCEPT_DNS:-false}" \
+		--accept-routes="${TS_ACCEPT_ROUTES:-false}" \
+		--ssh="${TS_SSH:-false}" \
+		--timeout=60s; then
+		echo "kiosk-tailscale-up: node '${TS_HOSTNAME}' is on the tailnet"
+		/usr/bin/tailscale status --peers=false --self=true || true
+		exit 0
+	fi
+	if [ "$attempt" -ge 10 ]; then
+		echo "kiosk-tailscale-up: giving up after ${attempt} attempts" >&2
+		exit 1
+	fi
+	echo "kiosk-tailscale-up: attempt ${attempt} failed; retrying in 15s" >&2
+	sleep 15
+done

@@ -1,0 +1,7 @@
+[Unit]
+Description=Check the kiosk browser and recover if it is wedged
+After=kiosk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kiosk-watchdog

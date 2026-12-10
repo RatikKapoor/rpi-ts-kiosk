@@ -1,0 +1,22 @@
+[Unit]
+Description=Chromium kiosk session (cage compositor)
+Documentation=file:///usr/local/share/doc/rpi-kiosk/README.md
+After=NetworkManager-wait-online.service kiosk-splash.service
+Wants=kiosk-splash.service kiosk-tailscale-up.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=kiosk
+Group=kiosk
+TTYPath=/dev/tty1
+Environment=HOME=/var/lib/kiosk
+Environment=XDG_RUNTIME_DIR=/run/kiosk-xdg
+RuntimeDirectory=kiosk-xdg
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/bin/kiosk-session
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

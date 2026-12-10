@@ -1,0 +1,54 @@
+#!/bin/bash
+#
+# Runs as root (kiosk-watchdog.timer, every 60s). A kiosk that shows a frozen
+# screen is worse than one that reboots the browser: after
+# KIOSK_WATCHDOG_FAILURES consecutive bad checks, restart the session.
+#
+# Deliberately does not test the target URL: an unreachable tailnet is not a
+# reason to restart the browser, the splash page already explains it.
+set -u
+
+. /etc/kiosk/kiosk.env
+
+STATE_DIR=/run/kiosk-watchdog
+mkdir -p "$STATE_DIR"
+FAIL_FILE="$STATE_DIR/failures"
+failures=$(cat "$FAIL_FILE" 2>/dev/null || echo 0)
+
+problems=()
+
+if ! curl -fsS -m 5 -o /dev/null "http://127.0.0.1:${KIOSK_SPLASH_PORT}/healthz"; then
+	problems+=("splash server is not answering on port ${KIOSK_SPLASH_PORT}")
+fi
+
+if ! pgrep -x cage >/dev/null 2>&1; then
+	problems+=("cage is not running")
+fi
+
+if ! pgrep -x chromium >/dev/null 2>&1; then
+	problems+=("chromium is not running")
+fi
+
+# A process stuck in uninterruptible sleep (usually a dying SD card or GPU)
+# will never make progress.
+for pid in $(pgrep -x cage; pgrep -x chromium); do
+	state=$(awk '{print $3}' "/proc/${pid}/stat" 2>/dev/null || true)
+	case "$state" in
+		D|Z) problems+=("pid ${pid} is stuck in state ${state}") ;;
+	esac
+done
+
+if [ "${#problems[@]}" -eq 0 ]; then
+	printf '0' > "$FAIL_FILE"
+	exit 0
+fi
+
+failures=$((failures + 1))
+printf '%s' "$failures" > "$FAIL_FILE"
+printf 'kiosk-watchdog: %s\n' "${problems[@]}" >&2
+
+if [ "$failures" -ge "${KIOSK_WATCHDOG_FAILURES:-3}" ]; then
+	echo "kiosk-watchdog: ${failures} consecutive failed checks, restarting the kiosk" >&2
+	printf '0' > "$FAIL_FILE"
+	systemctl restart kiosk-splash.service kiosk.service
+fi

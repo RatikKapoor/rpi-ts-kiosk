@@ -1,0 +1,15 @@
+[Unit]
+Description=Kiosk boot status and splash server
+After=network.target
+
+[Service]
+Type=simple
+User=kiosk
+Group=kiosk
+Environment=HOME=/var/lib/kiosk
+ExecStart=/usr/bin/python3 /usr/local/bin/kiosk-splash.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__HOSTNAME__</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #14181e;
+    --line: #232a33;
+    --text: #e8edf3;
+    --muted: #7f8b99;
+    --ok: #3ddc84;
+    --bad: #ff6161;
+    --wait: #f0a72c;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(1200px 600px at 50% -20%, #16202b 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vh 4vw;
+    cursor: none;
+  }
+  main {
+    width: min(720px, 100%);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 40px 44px 32px;
+    box-shadow: 0 24px 80px rgba(0, 0, 0, .45);
+  }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+  .spinner {
+    width: 22px; height: 22px; flex: none;
+    border: 2px solid var(--line);
+    border-top-color: var(--wait);
+    border-radius: 50%;
+    animation: spin .9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  body.ready .spinner { border-top-color: var(--ok); animation-duration: .5s; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 26px 36px; }
+  ul { list-style: none; margin: 0 0 26px; padding: 0; }
+  li {
+    display: flex; gap: 14px; align-items: baseline;
+    padding: 11px 0; border-top: 1px solid var(--line);
+  }
+  li:first-child { border-top: 0; }
+  .dot {
+    width: 9px; height: 9px; border-radius: 50%; flex: none;
+    background: var(--wait); margin-top: .5em;
+    box-shadow: 0 0 0 4px rgba(240, 167, 44, .12);
+  }
+  li.ok .dot { background: var(--ok); box-shadow: 0 0 0 4px rgba(61, 220, 132, .12); }
+  li.bad .dot { background: var(--bad); box-shadow: 0 0 0 4px rgba(255, 97, 97, .12); }
+  .label { min-width: 118px; font-weight: 500; }
+  .detail {
+    color: var(--muted); font-size: 14px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    word-break: break-word;
+  }
+  li.bad .detail { color: var(--bad); }
+  footer {
+    border-top: 1px solid var(--line); padding-top: 16px;
+    color: var(--muted); font-size: 13px;
+    display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--text);
+  }
+  .msg { margin: 0 0 22px 36px; color: var(--muted); font-size: 14px; }
+  body.ready .msg { color: var(--ok); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="spinner" aria-hidden="true"></div>
+    <h1>__HOSTNAME__</h1>
+  </header>
+  <p class="sub">starting the kiosk</p>
+  <p class="msg" id="msg">waiting for the network…</p>
+
+  <ul>
+    <li id="step-link"><span class="dot"></span><span class="label">Wi-Fi</span><span class="detail">checking…</span></li>
+    <li id="step-clock"><span class="dot"></span><span class="label">System clock</span><span class="detail">checking…</span></li>
+    <li id="step-tailnet"><span class="dot"></span><span class="label">Tailscale</span><span class="detail">checking…</span></li>
+    <li id="step-target"><span class="dot"></span><span class="label">Target page</span><span class="detail">checking…</span></li>
+  </ul>
+
+  <footer>
+    <span>target <code>__TARGET__</code></span>
+    <span id="stamp">—</span>
+  </footer>
+</main>
+
+<script>
+  const POLL_MS = __POLL_MS__;
+  const STEPS = ["link", "clock", "tailnet", "target"];
+  let redirected = false;
+
+  function paint(step) {
+    const li = document.getElementById("step-" + step.id);
+    if (!li) return;
+    li.className = step.ok ? "ok" : "bad";
+    li.querySelector(".detail").textContent = step.detail;
+  }
+
+  function onReady(status) {
+    if (redirected) return;
+    redirected = true;
+    document.body.classList.add("ready");
+    document.querySelector(".sub").textContent = "connected — opening target";
+    document.getElementById("msg").textContent = "loading " + status.target;
+    setTimeout(() => location.replace(status.target), 600);
+  }
+
+  async function tick() {
+    try {
+      const response = await fetch("/api/status", { cache: "no-store" });
+      const status = await response.json();
+      (status.steps || []).forEach(paint);
+      if (status.checked_at) {
+        const t = status.checked_at.replace("T", " ").replace("+00:00", " UTC");
+        document.getElementById("stamp").textContent = "checked " + t;
+      }
+      if (status.ready) onReady(status);
+    } catch (err) {
+      // Splash server restarting; keep the page and try again.
+      document.getElementById("msg").textContent = "waiting for the local status service…";
+    }
+    setTimeout(tick, POLL_MS);
+  }
+
+  tick();
+</script>
+</body>
+</html>

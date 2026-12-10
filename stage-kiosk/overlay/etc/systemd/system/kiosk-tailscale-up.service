@@ -1,0 +1,15 @@
+[Unit]
+Description=Join the Tailscale tailnet
+Documentation=https://tailscale.com/kb/
+After=tailscaled.service NetworkManager-wait-online.service
+Wants=tailscaled.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/kiosk-tailscale-up
+Restart=on-failure
+RestartSec=15s
+
+[Install]
+WantedBy=multi-user.target

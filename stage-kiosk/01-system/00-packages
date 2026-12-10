@@ -1,0 +1,10 @@
+cage
+chromium
+seatd
+python3
+curl
+ca-certificates
+jq
+libgl1-mesa-dri
+fonts-dejavu-core
+fonts-noto-color-emoji

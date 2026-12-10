@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly restart of the kiosk browser
+
+[Timer]
+OnCalendar=*-*-* __NIGHTLY__:00
+AccuracySec=1min
+Persistent=false
+Unit=kiosk-nightly.service
+
+[Install]
+WantedBy=timers.target
