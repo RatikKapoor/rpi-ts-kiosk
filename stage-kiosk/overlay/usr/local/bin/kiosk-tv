@@ -1,0 +1,73 @@
+#!/bin/sh
+#
+# Control the television over HDMI-CEC.
+#
+#   kiosk-tv on        wake the TV and switch it to this input
+#   kiosk-tv standby   put the TV into standby
+#   kiosk-tv status    ask the TV for its power state
+#
+# Usable over SSH:  ssh admin@froggy-kiosk kiosk-tv on
+set -eu
+
+. /etc/kiosk/kiosk.env 2>/dev/null || true
+
+OSD_NAME="${KIOSK_CEC_OSD_NAME:-$(hostname)}"
+CEC_DEV="${KIOSK_CEC_DEV:-}"
+
+# An HDMI port with nothing plugged in reports physical address f.f.f.f (or
+# 0.0.0.0), so the adapter holding a real address is the one to talk to.
+detect_device() {
+	for dev in /dev/cec*; do
+		[ -e "$dev" ] || continue
+		phys="$(cec-ctl -d "$dev" -x 2>/dev/null | sed -n 's/.*Physical Address *: *//p' | head -n1)"
+		case "$phys" in
+		'' | 0.0.0.0 | f.f.f.f) continue ;;
+		esac
+		printf '%s' "$dev"
+		return 0
+	done
+	echo "kiosk-tv: no connected HDMI-CEC adapter found" >&2
+	return 1
+}
+
+[ -n "$CEC_DEV" ] || CEC_DEV="$(detect_device)"
+
+physical_address() {
+	cec-ctl -d "$CEC_DEV" -x 2>/dev/null | sed -n 's/.*Physical Address *: *//p' | head -n1
+}
+
+# 2.0.0.0 -> 0x20:0x00 (the two payload bytes of an ACTIVE_SOURCE message)
+phys_payload() {
+	IFS=. read -r a b c d <<-ADDR
+	$(physical_address)
+	ADDR
+	printf '0x%02x:0x%02x' $((a * 16 + b)) $((c * 16 + d))
+}
+
+send() { cec-ctl -d "$CEC_DEV" --playback --osd-name "$OSD_NAME" "$@"; }
+
+case "${1:-}" in
+on)
+	# IMAGE_VIEW_ON wakes the display, ACTIVE_SOURCE tells it to select us.
+	send -t 0 --image-view-on
+	send -t 15 --custom-command "cmd=0x82,payload=$(phys_payload)"
+	echo "kiosk-tv: wake + select input on $CEC_DEV"
+	;;
+standby)
+	send -t 0 --standby
+	echo "kiosk-tv: standby sent on $CEC_DEV"
+	;;
+status)
+	send -t 0 --give-device-power-status
+	;;
+*)
+	cat >&2 <<-USAGE
+	usage: kiosk-tv on|standby|status
+
+	  on       wake the TV and switch it to this input
+	  standby  put the TV into standby
+	  status   query the TV power state
+	USAGE
+	exit 2
+	;;
+esac

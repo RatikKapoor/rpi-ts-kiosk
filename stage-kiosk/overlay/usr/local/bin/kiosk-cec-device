@@ -1,0 +1,24 @@
+#!/bin/sh
+#
+# Print the /dev/cecN of the HDMI port the display is connected to.
+# An unconnected port reports physical address f.f.f.f (or 0.0.0.0), the
+# connected one reports a real address such as 2.0.0.0.
+set -eu
+
+. /etc/kiosk/kiosk.env 2>/dev/null || true
+if [ -n "${KIOSK_CEC_DEV:-}" ]; then
+	printf '%s\n' "$KIOSK_CEC_DEV"
+	exit 0
+fi
+
+for dev in /dev/cec*; do
+	[ -e "$dev" ] || continue
+	phys="$(cec-ctl -d "$dev" -x 2>/dev/null | sed -n 's/.*Physical Address *: *//p' | head -n1)"
+	case "$phys" in
+	'' | 0.0.0.0 | f.f.f.f) continue ;;
+	esac
+	printf '%s\n' "$dev"
+	exit 0
+done
+echo "kiosk-cec-device: no connected HDMI-CEC adapter" >&2
+exit 1
