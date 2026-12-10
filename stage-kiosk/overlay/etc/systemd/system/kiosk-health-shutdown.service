@@ -1,0 +1,13 @@
+[Unit]
+Description=Record a clean shutdown
+DefaultDependencies=no
+Before=shutdown.target umount.target
+Conflicts=reboot.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kiosk-health-log shutdown
+TimeoutStartSec=5
+
+[Install]
+WantedBy=shutdown.target

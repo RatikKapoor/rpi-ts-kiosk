@@ -36,6 +36,12 @@ AUTHKEY = "/etc/tailscale/authkey"
 # The oldest plausible build date: below this the clock has not been set yet,
 # which breaks TLS and therefore most targets.
 CLOCK_FLOOR_YEAR = 2025
+# systemd-timesyncd touches this once the clock is trusted.
+CLOCK_SYNC_FLAG = "/run/systemd/timesync/synchronized"
+# A boot with no reachable NTP server must not leave the screen on the splash
+# page forever: after this many seconds the clock is used as-is.
+CLOCK_GRACE_S = 90
+STARTED_AT = time.monotonic()
 
 
 def load_env(paths):
@@ -98,9 +104,22 @@ def probe_link():
 
 
 def probe_clock():
+    """The clock must be trusted, not merely plausible.
+
+    A Pi has no usable RTC, so the clock is minutes-to-hours stale at boot. If
+    the page is opened before NTP corrects it, the jump tears down and rebuilds
+    the tailnet path and any WebRTC connection on the page dies mid-stream.
+    Wait for the sync (bounded, so an offline network still shows the kiosk).
+    """
     now = datetime.now(timezone.utc)
     detail = f"{now:%Y-%m-%d %H:%M} UTC"
-    return now.year >= CLOCK_FLOOR_YEAR, detail
+    if now.year < CLOCK_FLOOR_YEAR:
+        return False, f"{detail} (not set yet)"
+    if os.path.exists(CLOCK_SYNC_FLAG):
+        return True, detail
+    if time.monotonic() - STARTED_AT < CLOCK_GRACE_S:
+        return False, f"{detail} (waiting for NTP)"
+    return True, f"{detail} (NTP unreachable)"
 
 
 def probe_tailscale():

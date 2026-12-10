@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample undervoltage and throttling flags
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=kiosk-power.service
+
+[Install]
+WantedBy=timers.target

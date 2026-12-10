@@ -62,6 +62,7 @@ make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
 | `/usr/local/share/kiosk/logo.png` | splash icon, white line art on transparent |
 | `/usr/local/bin/kiosk-tailscale-up` | idempotent `tailscale up` with retries |
 | `/usr/local/bin/kiosk-watchdog` | restarts a wedged browser |
+| `/usr/local/bin/kiosk-health-log` | boot / clean-shutdown / undervoltage record (`/var/lib/kiosk/health.log`) |
 | `/etc/NetworkManager/system-connections/rpi-kiosk-wifi-<n>.nmconnection` | Wi-Fi profiles, lowest number wins (0600) |
 | `/etc/NetworkManager/dispatcher.d/50-kiosk-regdom` | applies a per-network regulatory domain |
 | `/etc/tailscale/authkey` | auth key (0600, root) |
@@ -101,9 +102,13 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
   locally by tailscaled, so it works before the internet is up) with
   `KIOSK_FALLBACK_DNS` behind it. Set `TS_ACCEPT_DNS=true` to hand DNS back to
   tailscaled instead.
-- **The clock matters.** A Pi has no RTC, and a 1970 clock breaks TLS. The
-  splash reports the clock as a separate check, so a certificate error tells
-  you *why*.
+- **The clock matters, and is gated on.** A Pi has no RTC, so at boot the
+  clock is minutes-to-hours stale. The splash refuses to redirect until
+  systemd-timesyncd reports a trusted clock (`/run/systemd/timesync/synchronized`),
+  because the corrective NTP jump makes tailscaled rebind the tailnet path and
+  kills any WebRTC connection that was established moments earlier — which looks
+  exactly like the page crashing and reloading. After a 90 s grace period the
+  page opens anyway, so a network without NTP still shows the kiosk.
 - **The splash logo is generated, not hand-drawn.** `scripts/gen-logo.sh <source.png>`
   converts artwork into white line art on transparency (dark strokes become
   white, everything else transparent) at the size the splash page uses.
@@ -144,6 +149,8 @@ Local recovery, if the kiosk is not on the tailnet: plug in a keyboard and use
 | Black screen, no splash | `journalctl -u kiosk -b`; usually the DRM/seat setup — confirm `seatd` is running and `id kiosk` includes `video` |
 | Chromium exits with SIGABRT / `Failed to get the path for 1001` | `/var/lib/kiosk` is not owned by `kiosk`, so it cannot write its profile or crash database |
 | GPU process restart loop (`gl=none,angle=none not found`) | remove `--use-gl=egl` from `KIOSK_CHROMIUM_FLAGS`; Chromium 156 only accepts ANGLE backends |
+| Page reloads itself a few seconds after boot | the NTP clock jump (see above); fixed by the clock gate, `grep -i "time jump" /var/log/syslog`-style check: `journalctl -u tailscaled -b \| grep time-jump` |
+| Did the board reset itself? | `sudo cat /var/lib/kiosk/health.log` — `previous_shutdown=unclean` means watchdog reset or power loss, not a browser problem |
 | Cursor never disappears | `KIOSK_CURSOR_HIDE_MS` is `0`/empty, or the pointer device keeps reporting motion |
 | No icon on the splash page | `/usr/local/share/kiosk/logo.png` is missing; `curl -I 127.0.0.1:8099/logo.png` should return 200 |
 | Video stutters | drop `--enable-features=VaapiVideoDecoder` from `KIOSK_CHROMIUM_FLAGS` |

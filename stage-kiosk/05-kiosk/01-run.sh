@@ -47,4 +47,7 @@ systemctl enable kiosk.service
 systemctl enable kiosk-tailscale-up.service
 systemctl enable kiosk-watchdog.timer
 systemctl enable kiosk-nightly.timer
+systemctl enable kiosk-health.service
+systemctl enable kiosk-health-shutdown.service
+systemctl enable kiosk-power.timer
 EOF

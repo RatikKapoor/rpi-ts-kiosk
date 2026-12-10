@@ -1,0 +1,6 @@
+[Unit]
+Description=Sample undervoltage and throttling flags
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kiosk-health-log sample

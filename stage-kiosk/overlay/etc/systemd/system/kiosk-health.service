@@ -1,0 +1,10 @@
+[Unit]
+Description=Record boot, previous shutdown and power state
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kiosk-health-log boot
+
+[Install]
+WantedBy=multi-user.target

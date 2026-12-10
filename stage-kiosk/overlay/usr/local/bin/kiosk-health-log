@@ -1,0 +1,50 @@
+#!/bin/sh
+#
+# Diagnostic record for a device with no serial console.
+#
+#   kiosk-health-log boot      at boot: previous shutdown clean or not, plus
+#                              undervoltage/throttle flags and temperature
+#   kiosk-health-log shutdown  at shutdown: mark this shutdown as clean
+#   kiosk-health-log sample    every 30 s: log throttling flags when they change
+#
+# A silent reset (watchdog, power loss, panic) leaves no journal entry at all;
+# the next boot's 'previous_shutdown=unclean' line is the only evidence you get.
+# Read it with:  sudo cat /var/lib/kiosk/health.log
+set -u
+
+LOG=/var/lib/kiosk/health.log
+STATE=/var/lib/kiosk/last-shutdown
+SAMPLE_STATE=/run/kiosk-throttled
+
+log() { printf '%s %s\n' "$(date -Is)" "$*" >>"$LOG"; }
+
+throttled() { vcgencmd get_throttled 2>/dev/null || echo "throttled=unknown"; }
+temp() { vcgencmd measure_temp 2>/dev/null | tr -d "'" || echo "temp=unknown"; }
+
+case "${1:-}" in
+boot)
+	previous="unclean"
+	if [ -s "$STATE" ]; then
+		previous="$(cat "$STATE")"
+	fi
+	log "boot boot_id=$(cat /proc/sys/kernel/random/boot_id) previous_shutdown=${previous} $(throttled) $(temp) kernel=$(uname -r)"
+	: >"$STATE"
+	;;
+shutdown)
+	printf 'clean' >"$STATE"
+	log "shutdown clean"
+	;;
+sample)
+	current="$(throttled)"
+	last=""
+	[ -s "$SAMPLE_STATE" ] && last="$(cat "$SAMPLE_STATE")"
+	if [ "$current" != "$last" ]; then
+		printf '%s\n' "$current" >"$SAMPLE_STATE"
+		log "$(temp) ${current}"
+	fi
+	;;
+*)
+	echo "usage: kiosk-health-log boot|shutdown|sample" >&2
+	exit 2
+	;;
+esac

@@ -222,9 +222,18 @@ TIMERS="$ROOT/etc/systemd/system/timers.target.wants"
 for unit in kiosk.service kiosk-splash.service kiosk-tailscale-up.service seatd.service ssh.service tailscaled.service; do
 	[ -L "$WANTS/$unit" ] && ok "$unit enabled" || fail "$unit not enabled"
 done
-for unit in kiosk-watchdog.timer kiosk-nightly.timer; do
+for unit in kiosk-watchdog.timer kiosk-nightly.timer kiosk-power.timer; do
 	[ -L "$TIMERS/$unit" ] && ok "$unit enabled" || fail "$unit not enabled"
 done
+[ -L "$ROOT/etc/systemd/system/shutdown.target.wants/kiosk-health-shutdown.service" ] \
+	&& ok "clean-shutdown marker enabled" || fail "kiosk-health-shutdown.service not enabled"
+[ -x "$ROOT/usr/local/bin/kiosk-health-log" ] \
+	&& ok "health log tool present" || fail "kiosk-health-log missing"
+# The splash must wait for a trusted clock: a Pi has no RTC, and the NTP jump
+# tears down the tailnet path under any WebRTC stream on the page.
+contains "$ROOT/usr/local/bin/kiosk-splash.py" 'CLOCK_SYNC_FLAG' \
+	"splash waits for NTP before redirecting"
+
 contains "$ROOT/etc/systemd/system/kiosk-nightly.timer" 'OnCalendar=\*-\*-\* [0-9][0-9]:[0-9][0-9]:00' \
 	"nightly timer has a schedule"
 
