@@ -36,5 +36,16 @@ if [ -f "${CMDLINE}" ] && ! grep -q 'consoleblank=' "${CMDLINE}"; then
 	sed -i -e 's/[[:space:]]*$//' -e 's/$/ consoleblank=0/' "${CMDLINE}"
 fi
 
+# Authoritative timezone. pi-gen's stage2 writes it, but its non-interactive
+# `dpkg-reconfigure tzdata` restores whatever answer is already in the debconf
+# database, so a rebuilt image can silently keep an older timezone. Setting it
+# here (last stage) makes the value in .env the source of truth.
+if [ -n "${TIMEZONE_DEFAULT:-}" ] && [ -e "${ROOTFS_DIR}/usr/share/zoneinfo/${TIMEZONE_DEFAULT}" ]; then
+	echo "${TIMEZONE_DEFAULT}" > "${ROOTFS_DIR}/etc/timezone"
+	ln -sf "/usr/share/zoneinfo/${TIMEZONE_DEFAULT}" "${ROOTFS_DIR}/etc/localtime"
+else
+	echo "warning: TIMEZONE_DEFAULT '${TIMEZONE_DEFAULT:-}' has no /usr/share/zoneinfo entry, leaving the build default" >&2
+fi
+
 # cage/Chromium write logs we want to keep across a reboot.
 install -d -m 0755 "${ROOTFS_DIR}/etc/systemd/journald.conf.d"
