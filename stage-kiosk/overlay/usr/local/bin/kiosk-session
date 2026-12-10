@@ -39,6 +39,11 @@ cp /etc/kiosk/sway.conf "$SWAY_CONF"
 if [ -n "${KIOSK_OUTPUT_MODE:-}" ]; then
 	printf 'output * mode %s\n' "${KIOSK_OUTPUT_MODE}" >>"$SWAY_CONF"
 fi
+# Scale the whole desktop: 2 turns a 4K panel into 1080p-sized UI, still
+# rendered at 4K, which is what you want for readable text on a TV.
+if [ -n "${KIOSK_OUTPUT_SCALE:-}" ]; then
+	printf 'output * scale %s\n' "${KIOSK_OUTPUT_SCALE}" >>"$SWAY_CONF"
+fi
 if [ -n "${KIOSK_CURSOR_HIDE_MS:-}" ] && [ "${KIOSK_CURSOR_HIDE_MS}" != "0" ]; then
 	printf 'seat %s hide_cursor %s\n' "${KIOSK_SEAT:-seat0}" "${KIOSK_CURSOR_HIDE_MS}" >>"$SWAY_CONF"
 fi
@@ -72,10 +77,18 @@ fi
 export WAYLAND_DISPLAY="$(basename "$WAYLAND_SOCKET")"
 echo "kiosk-session: compositor up on ${WAYLAND_DISPLAY}"
 
+# Chromium's own scale factor (the compositor stays at 1 so nothing gets pinned
+# to a corner of the panel).
+SCALE_ARGS=""
+if [ -n "${KIOSK_DEVICE_SCALE_FACTOR:-}" ]; then
+	SCALE_ARGS="--force-device-scale-factor=${KIOSK_DEVICE_SCALE_FACTOR}"
+fi
+
 # shellcheck disable=SC2086 # KIOSK_CHROMIUM_FLAGS is an intentionally split list
 /usr/bin/chromium \
 	--user-data-dir="${KIOSK_PROFILE_DIR}" \
 	${KIOSK_CHROMIUM_FLAGS} \
+	${SCALE_ARGS} \
 	"${KIOSK_SPLASH_URL}" &
 CHROME_PID=$!
 
