@@ -110,17 +110,58 @@ contains "$ROOT/etc/kiosk/site.env" '^KIOSK_URL=' "site.env defines KIOSK_URL"
 [ -s "$ROOT/etc/kiosk/site.env" ] || fail "site.env is empty"
 
 echo ">> runtime packages"
-for bin in /usr/bin/cage /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3; do
+for bin in /usr/bin/cage /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3 /usr/sbin/iw; do
 	exists "$ROOT$bin" "$bin"
 done
 
 echo ">> network"
-NM="$ROOT/etc/NetworkManager/system-connections/rpi-kiosk-wifi.nmconnection"
-exists "$NM" "wifi profile"
-mode_is "$NM" "600" "wifi profile permissions"
-contains "$NM" 'key-mgmt=wpa-psk' "wifi profile uses WPA-PSK"
-contains "$NM" 'autoconnect=true' "wifi autoconnects"
-contains "$NM" '^ssid=.+' "wifi profile has an SSID"
+NM_DIR="$ROOT/etc/NetworkManager/system-connections"
+shopt -s nullglob
+WIFI_PROFILES=("$NM_DIR"/rpi-kiosk-wifi-*.nmconnection)
+shopt -u nullglob
+if [ "${#WIFI_PROFILES[@]}" -eq 0 ]; then
+	fail "no wifi profile installed"
+else
+	ok "${#WIFI_PROFILES[@]} wifi profile(s) installed"
+fi
+for profile in "${WIFI_PROFILES[@]}"; do
+	name="$(basename "$profile")"
+	mode_is "$profile" "600" "$name permissions"
+	contains "$profile" 'key-mgmt=wpa-psk' "$name uses WPA-PSK"
+	contains "$profile" 'autoconnect=true' "$name autoconnects"
+	contains "$profile" '^ssid=.+' "$name has an SSID"
+done
+# The first listed network must win when several are in range.
+if [ "${#WIFI_PROFILES[@]}" -gt 1 ]; then	priorities=()
+	for profile in "${WIFI_PROFILES[@]}"; do
+		priorities+=("$(sed -n 's/^autoconnect-priority=//p' "$profile")")
+	done
+	sorted=($(printf '%s\n' "${priorities[@]}" | sort -rn))
+	if [ "${priorities[*]}" = "${sorted[*]}" ]; then
+		ok "wifi priorities descend with the configured order (${priorities[*]})"
+	else
+		fail "wifi priorities do not follow the .env order (${priorities[*]})"
+	fi
+fi
+
+# No leftovers from an earlier build: they would autoconnect with a stale key.
+shopt -s nullglob
+ALL_PROFILES=("$NM_DIR"/*.nmconnection)
+shopt -u nullglob
+if [ "${#ALL_PROFILES[@]}" -eq "${#WIFI_PROFILES[@]}" ]; then
+	ok "no stale wifi profiles"
+else
+	fail "$((${#ALL_PROFILES[@]} - ${#WIFI_PROFILES[@]})) stale profile(s) in $NM_DIR"
+fi
+
+# Per-network regulatory domain, when configured.
+if [ -s "$ROOT/etc/kiosk/wifi-regdom" ]; then
+	mode_is "$ROOT/etc/NetworkManager/dispatcher.d/50-kiosk-regdom" "755" \
+		"regulatory domain dispatcher is executable"
+	contains "$ROOT/etc/kiosk/wifi-regdom" '^rpi-kiosk-wifi-[0-9]+[[:space:]]+[A-Z][A-Z]$' \
+		"regulatory domain map is well formed"
+fi
+
 exists "$ROOT/etc/NetworkManager/conf.d/20-kiosk.conf" "NetworkManager kiosk conf"
 exists "$ROOT/etc/tailscale/authkey" "tailscale auth key file"
 mode_is "$ROOT/etc/tailscale/authkey" "600" "tailscale auth key permissions"
@@ -184,6 +225,12 @@ else
 fi
 HOSTNAME_FILE="$(cat "$ROOT/etc/hostname" 2>/dev/null || true)"
 [ -n "$HOSTNAME_FILE" ] && ok "hostname is $HOSTNAME_FILE" || fail "hostname not set"
+TZ_NAME="$(cat "$ROOT/etc/timezone" 2>/dev/null || true)"
+TZ_TARGET="$(readlink "$ROOT/etc/localtime" 2>/dev/null || true)"
+case "$TZ_TARGET" in
+	*/zoneinfo/"$TZ_NAME") ok "timezone is $TZ_NAME (localtime matches)" ;;
+	*) fail "timezone inconsistent: /etc/timezone=$TZ_NAME localtime=${TZ_TARGET:-unset}" ;;
+esac
 [ ! -e "$ROOT/etc/systemd/system/multi-user.target.wants/userconfig.service" ] \
 	&& ok "no first-boot wizard" || fail "first-boot wizard unit is enabled"
 
