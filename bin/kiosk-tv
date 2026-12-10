@@ -1,0 +1,39 @@
+#!/bin/sh
+#
+# Wake the TV / switch it to the Pi's input from your own terminal.
+#
+#   kiosk-tv on        wake the TV and select this input
+#   kiosk-tv status    ask the TV for its power state
+#   kiosk-tv standby   put the TV into standby
+#
+# The CEC hardware is on the Pi, so this is a thin wrapper around the same
+# command there. Override the target with KIOSK_HOST / KIOSK_USER, or per call:
+#
+#   kiosk-tv -H 100.103.98.105 on
+set -eu
+
+HOST="${KIOSK_HOST:-froggy-kiosk}"
+REMOTE_USER="${KIOSK_USER:-admin}"
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-H | --host)
+		HOST="$2"
+		shift 2
+		;;
+	-u | --user)
+		REMOTE_USER="$2"
+		shift 2
+		;;
+	*)
+		break
+		;;
+	esac
+done
+
+if [ $# -eq 0 ]; then
+	sed -n '3,7p' "$0" | sed 's/^# \{0,1\}//' >&2
+	exit 2
+fi
+
+exec ssh -o BatchMode=yes -o ConnectTimeout=10 "${REMOTE_USER}@${HOST}" kiosk-tv "$@"
