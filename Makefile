@@ -40,12 +40,22 @@ config: ## Render pi-gen config and stage-kiosk/files from .env
 
 stage: config ## Copy stage-kiosk into the pi-gen tree
 	@rsync -a --delete stage-kiosk/ $(PIGEN_DIR)/stage-kiosk/
-	@# only the kiosk stage should be exported; skip the stock "-lite" image
+	@# Only the kiosk stage should be exported; skip the stock "-lite" image.
 	@touch $(PIGEN_DIR)/stage2/SKIP_IMAGES
+	@# pi-gen replaces /etc/resolv.conf after every stage; our resolver policy
+	@# (tailnet resolver first) must win, so that sub-stage is skipped.
+	@touch $(PIGEN_DIR)/export-image/03-network/SKIP
 	@echo "staged $(PIGEN_DIR)/stage-kiosk"
 
 image: stage ## Build the image (45-70 min cold, ~15 min incremental)
-	@cd $(PIGEN_DIR) && ./build-docker.sh
+	@# Keep the build container so a failed build can be resumed instead of
+	@# re-running debootstrap: `make image` continues an existing container.
+	@cd $(PIGEN_DIR) && if docker ps -a --format '{{.Names}}' | grep -qx pigen_work; then \
+		echo ">> continuing the existing build container"; \
+		CONTINUE=1 PRESERVE_CONTAINER=1 ./build-docker.sh; \
+	else \
+		PRESERVE_CONTAINER=1 ./build-docker.sh; \
+	fi
 	@echo
 	@ls -lh $(DEPLOY)/*.img.xz 2>/dev/null || ls -lh $(DEPLOY)/
 
@@ -72,6 +82,6 @@ release: ## Tag a release: make release NEW_VERSION=0.2.0
 
 clean: ## Remove build output (keeps the apt package cache)
 	rm -rf $(PIGEN_DIR)/deploy build/verify.img
-
-distclean: clean ## Also drop work dirs and the generated config
-	rm -rf $(PIGEN_DIR)/work $(PIGEN_DIR)/stage-kiosk $(PIGEN_DIR)/config stage-kiosk/files/
+distclean: clean ## Also drop work dirs, the build container and rendered config
+	docker rm -fv pigen_work 2>/dev/null || true
+	rm -rf $(PIGEN_DIR)/work $(PIGEN_DIR)/stage-kiosk $(PIGEN_DIR)/config stage-kiosk/files/*
