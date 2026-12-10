@@ -1,0 +1,26 @@
+# Deployment secrets and generated build inputs
+.env
+build/
+stage-kiosk/files/*
+!stage-kiosk/files/.gitkeep
+
+# pi-gen build output
+pi-gen/work/
+pi-gen/deploy/
+pi-gen/config
+
+# Artifacts
+deploy/
+*.img
+*.img.xz
+*.img.gz
+*.img.zip
+*.bmap
+*.sbom
+
+# OS noise
+.DS_Store
+
+# Python bytecode
+__pycache__/
+*.pyc

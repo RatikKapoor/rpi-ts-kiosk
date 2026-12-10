@@ -1,0 +1,142 @@
+# rpi-kiosk
+
+A reproducible Raspberry Pi 5 image that boots straight into a fullscreen
+Chromium kiosk on a page served over Tailscale — no desktop, no login prompt,
+no first-boot wizard.
+
+Boot chain:
+
+```
+power on ──► Wi-Fi (WPA2) ──► tailscale up ──► cage (Wayland kiosk) ──► Chromium
+                                                                        │
+                        local splash page on 127.0.0.1:8099 ◄──────────┘
+                                    │  probes link / clock / tailnet / target
+                                    └─► redirects itself to KIOSK_URL when the target answers
+```
+
+The splash page is why a slow boot looks like progress instead of a black
+screen, and why a broken tailnet says "Tailscale · needslogin" instead of
+leaving you guessing.
+
+## Requirements
+
+- Raspberry Pi 5 (arm64 image), an SD card, HDMI display
+- Docker Desktop running (the build runs in a Debian container)
+- ~20 GB free disk, 45–70 min for a cold build, ~15 min thereafter
+- macOS or Linux host
+
+## Quickstart
+
+```bash
+make setup            # fetches pi-gen (submodule), creates .env, checks Docker
+$EDITOR .env          # Wi-Fi, Tailscale auth key, target URL, SSH public key
+make image            # builds pi-gen/deploy/*.img.xz
+make verify           # mounts the image and asserts the provisioning
+make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
+```
+
+`.env` holds secrets and is gitignored. Everything it controls is documented in
+[.env.example](.env.example); the ones that matter most:
+
+| Variable | Meaning |
+|---|---|
+| `TARGET_HOSTNAME` | device hostname and default tailnet name |
+| `WIFI_SSID` / `WIFI_PSK` | the WPA2 network to join on boot (`WPA_COUNTRY` must match) |
+| `TS_AUTHKEY` | Tailscale auth key (reusable, non-ephemeral, ideally `tag:kiosk`) |
+| `KIOSK_URL` | page to display once the tailnet is up |
+| `SSH_PUBKEY` | your public key; SSH is key-only, and only reachable via the tailnet |
+| `KIOSK_NIGHTLY_RESTART` | daily browser restart, local time (default `04:00`) |
+| `ROOTFS_READONLY` | `1` = overlayfs root via `overlayroot` (resets the profile each boot) |
+
+## What the image contains
+
+| Path | Purpose |
+|---|---|
+| `/etc/kiosk/kiosk.env` | tunables: Chromium flags, probe cadence, monitor mode |
+| `/etc/kiosk/site.env` | generated: `KIOSK_URL`, tailnet hostname, schedule |
+| `/usr/local/bin/kiosk-session` | launches `cage` + Chromium |
+| `/usr/local/bin/kiosk-splash.py` | local status/redirect server |
+| `/usr/local/bin/kiosk-tailscale-up` | idempotent `tailscale up` with retries |
+| `/usr/local/bin/kiosk-watchdog` | restarts a wedged browser |
+| `/etc/NetworkManager/system-connections/rpi-kiosk-wifi.nmconnection` | Wi-Fi profile (0600) |
+| `/etc/tailscale/authkey` | auth key (0600, root) |
+
+Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
+`kiosk-watchdog.timer`, `kiosk-nightly.timer`, `seatd.service`, `tailscaled.service`.
+
+## Design notes
+
+- **`cage`, not a desktop.** cage is a Wayland kiosk compositor that hosts one
+  maximized client. `seatd` gives it the DRM device without a PAM session, so
+  the kiosk is a plain system service — no getty autologin, no `graphical.target`.
+- **Chromium starts *before* the tailnet is up.** It is pointed at the splash
+  server, which polls and redirects. Waiting for the network before painting
+  was the alternative; it costs 20-40 s of black screen.
+- **DNS is pinned.** NetworkManager runs with `dns=none` and `tailscaled` with
+  `--accept-dns=false`; `/etc/resolv.conf` points at `100.100.100.100` (served
+  locally by tailscaled, so it works before the internet is up) with
+  `KIOSK_FALLBACK_DNS` behind it. Set `TS_ACCEPT_DNS=true` to hand DNS back to
+  tailscaled instead.
+- **The clock matters.** A Pi has no RTC, and a 1970 clock breaks TLS. The
+  splash reports the clock as a separate check, so a certificate error tells
+  you *why*.
+- **Failure recovery.** `kiosk.service` is `Restart=always`; a watchdog timer
+  restarts the browser after 3 bad checks; a nightly restart bounds leaks;
+  `RuntimeWatchdogSec=60` reboots a hung board if the SoC watchdog is present.
+
+## Operating it
+
+SSH (over the tailnet only):
+
+```bash
+ssh admin@rpi-kiosk            # key-only auth
+sudo journalctl -u kiosk -u kiosk-splash -f
+```
+
+Change the displayed page without rebuilding:
+
+```bash
+sudo sed -i "s|^KIOSK_URL=.*|KIOSK_URL='https://new.target/'|" /etc/kiosk/site.env
+sudo systemctl restart kiosk-splash kiosk
+```
+
+Local recovery, if the kiosk is not on the tailnet: plug in a keyboard and use
+`Ctrl+Alt+F2` for a text console (`admin` login).
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| Splash stops at "Wi-Fi" | wrong `WIFI_SSID`/`WIFI_PSK`, or `WPA_COUNTRY` does not match the regulatory domain — check `nmcli device` and `journalctl -u NetworkManager` |
+| "Tailscale · needslogin" | auth key expired or revoked; check key expiry in the admin console (`tailscale up --auth-key=...`) |
+| "Target page: TLS/certificate error" | the clock check above it should be red; wait for NTP or fix `TIMEZONE_DEFAULT` |
+| "Target page: unreachable" | tailnet ACLs do not allow this node to reach the target, or MagicDNS is disabled |
+| Chromium exits immediately, journal says "No usable sandbox" | append `--no-sandbox` to `KIOSK_CHROMIUM_FLAGS` in `/etc/kiosk/kiosk.env` and restart (user namespaces may be disabled by a custom `cmdline.txt`) |
+| Black screen, no splash | `journalctl -u kiosk -b`; usually the DRM/seat setup — confirm `seatd` is running and `id kiosk` includes `video` |
+| Video stutters | drop `--enable-features=VaapiVideoDecoder` from `KIOSK_CHROMIUM_FLAGS` |
+
+## Repository layout
+
+```
+Makefile                 build / verify / flash entry points
+scripts/gen-config.sh    .env -> pi-gen/config + stage-kiosk/files (validates hard)
+scripts/verify-image.sh  loop-mounts the image and asserts its contents
+stage-kiosk/             the custom pi-gen stage
+  overlay/               files copied verbatim into the rootfs
+  templates/             files rendered at build time
+  files/                 generated from .env (gitignored: contains secrets)
+pi-gen/                  RPi-Distro/pi-gen, arm64 branch, pinned as a submodule
+```
+
+## Development
+
+Conventional Commits, SemVer tags:
+
+```bash
+git commit -m "fix(kiosk): keep cage on tty1 when a keyboard is present"
+make release NEW_VERSION=0.2.0 && git push --follow-tags
+```
+
+`make image` copies `stage-kiosk/` into the pi-gen tree, so editing a stage
+script does not require a clean build — pi-gen reuses `pi-gen/work` and rebuilds
+from the cached rootfs in a few minutes.
