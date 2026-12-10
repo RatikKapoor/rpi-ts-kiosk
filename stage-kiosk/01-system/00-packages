@@ -6,6 +6,7 @@ curl
 ca-certificates
 jq
 iw
+wtype
 libgl1-mesa-dri
 fonts-dejavu-core
 fonts-noto-color-emoji

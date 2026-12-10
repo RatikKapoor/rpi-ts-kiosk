@@ -31,6 +31,10 @@ sed -e "s/__NIGHTLY__/${KIOSK_NIGHTLY_RESTART}/" \
 # Permissions
 # ---------------------------------------------------------------------------
 chmod 0755 "${ROOTFS_DIR}"/usr/local/bin/kiosk-*
+# sudo reads this directory only when the file is 0440 root:root
+install -d -m 0750 "${ROOTFS_DIR}/etc/sudoers.d"
+install -m 0440 -o 0 -g 0 "${STAGE_DIR}/overlay/etc/sudoers.d/kiosk-menu" \
+	"${ROOTFS_DIR}/etc/sudoers.d/kiosk-menu"
 chmod 0644 "${ROOTFS_DIR}/usr/local/share/kiosk/splash.html"
 chmod 0644 "${ROOTFS_DIR}"/etc/systemd/system/kiosk-*
 chmod 0644 "${ROOTFS_DIR}"/etc/kiosk/kiosk.env
@@ -47,6 +51,8 @@ systemctl enable kiosk.service
 systemctl enable kiosk-tailscale-up.service
 systemctl enable kiosk-watchdog.timer
 systemctl enable kiosk-nightly.timer
+systemctl enable kiosk-cec.service
+visudo -cf /etc/sudoers.d/kiosk-menu
 systemctl enable kiosk-health.service
 systemctl enable kiosk-health-shutdown.service
 systemctl enable kiosk-power.timer

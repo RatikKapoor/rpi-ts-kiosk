@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__HOSTNAME__ · menu</title>
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #14181e; --line: #232a33;
+    --text: #e8edf3; --muted: #7f8b99; --ok: #3ddc84; --bad: #ff6161; --accent: #4c9aff;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(1200px 600px at 50% -20%, #16202b 0%, var(--bg) 60%);
+    color: var(--text);
+    font: 16px/1.5 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 4vh 4vw;
+  }
+  main {
+    width: min(680px, 100%); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 16px; padding: 32px 36px; box-shadow: 0 24px 80px rgba(0,0,0,.45);
+  }
+  header { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+  .logo { width: 64px; height: 64px; flex: none; }
+  h1 { font-size: 20px; margin: 0; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .actions { display: grid; gap: 10px; }
+  button {
+    font: inherit; font-size: 17px; text-align: left; width: 100%;
+    padding: 14px 18px; border-radius: 10px; cursor: pointer;
+    background: #1b212a; color: var(--text); border: 1px solid var(--line);
+  }
+  button:hover { border-color: #33404f; }
+  button:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(76,154,255,.25); }
+  button small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  button.danger:focus { border-color: var(--bad); box-shadow: 0 0 0 3px rgba(255,97,97,.22); }
+  footer { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  #status { color: var(--ok); min-height: 1.4em; }
+  #status.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img class="logo" src="/logo.png" alt="">
+    <div>
+      <h1>__HOSTNAME__</h1>
+      <p class="sub">arrows + OK to choose · back/exit to return to the stream</p>
+    </div>
+  </header>
+
+  <div class="actions">
+    <button data-action="resume" autofocus>Resume stream<small>back to __TARGET__</small></button>
+    <button data-action="tv-on">Wake the TV<small>send CEC image-view-on + active-source</small></button>
+    <button data-action="reload">Reload the page</button>
+    <button data-action="restart-kiosk">Restart the kiosk<small>restart the browser session</small></button>
+    <button data-action="reboot" class="danger">Reboot the device</button>
+    <button data-action="poweroff" class="danger">Power off the device</button>
+  </div>
+
+  <footer>
+    <div id="status">ready</div>
+  </footer>
+</main>
+
+<script>
+  const buttons = [...document.querySelectorAll("button[data-action]")];
+  const status = document.getElementById("status");
+
+  function say(text, bad) {
+    status.textContent = text;
+    status.className = bad ? "bad" : "";
+  }
+
+  async function run(action) {
+    say("working: " + action + "…");
+    try {
+      const response = await fetch("/api/menu/" + action, { method: "POST", cache: "no-store" });
+      const body = await response.json();
+      if (body.ok) {
+        say(action === "resume" ? "returning to the stream" : action + ": done");
+      } else {
+        say(action + " failed: " + (body.detail || "unknown error"), true);
+      }
+    } catch (err) {
+      // poweroff/reboot kill the connection on purpose.
+      say(action + " sent");
+    }
+  }
+
+  buttons.forEach((button, index) => {
+    button.addEventListener("click", () => run(button.dataset.action));
+    button.addEventListener("focus", () => button.scrollIntoView({ block: "nearest" }));
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const current = document.activeElement;
+    const index = buttons.indexOf(current);
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      buttons[(index + 1) % buttons.length].focus();
+      event.preventDefault();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      buttons[(index - 1 + buttons.length) % buttons.length].focus();
+      event.preventDefault();
+    } else if (event.key === "Enter" || event.key === " ") {
+      if (index >= 0) { buttons[index].click(); event.preventDefault(); }
+    } else if (event.key === "Escape" || event.key === "GoBack" || event.key === "BrowserBack") {
+      run("resume");
+      event.preventDefault();
+    }
+  });
+</script>
+</body>
+</html>

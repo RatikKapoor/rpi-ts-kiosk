@@ -1,0 +1,3 @@
+# The on-screen kiosk menu (localhost only) needs exactly these three commands.
+# Installed 0440 root:root by stage-kiosk/05-kiosk and validated with visudo.
+kiosk ALL=(root) NOPASSWD: /usr/bin/systemctl restart kiosk.service, /usr/sbin/reboot, /usr/sbin/poweroff

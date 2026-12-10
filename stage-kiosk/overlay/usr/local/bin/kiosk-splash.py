@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ENV_FILES = ("/etc/kiosk/kiosk.env", "/etc/kiosk/site.env")
 SPLASH_HTML = "/usr/local/share/kiosk/splash.html"
 SPLASH_LOGO = "/usr/local/share/kiosk/logo.png"
+MENU_HTML = "/usr/local/share/kiosk/menu.html"
 AUTHKEY = "/etc/tailscale/authkey"
 
 # The oldest plausible build date: below this the clock has not been set yet,
@@ -267,6 +268,18 @@ def render_page():
     )
 
 
+# Actions the on-screen menu may trigger. The splash server only listens on
+# 127.0.0.1, so only the browser on this machine can reach them. Privileged
+# commands go through the narrow sudoers rule in /etc/sudoers.d/kiosk-menu.
+MENU_ACTIONS = {
+    "resume": ("/usr/local/bin/kiosk-cdp", "navigate", TARGET_URL),
+    "reload": ("/usr/local/bin/kiosk-cdp", "reload"),
+    "tv-on": ("/usr/local/bin/kiosk-tv", "on"),
+    "restart-kiosk": ("/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "kiosk.service"),
+    "reboot": ("/usr/bin/sudo", "-n", "/usr/sbin/reboot"),
+    "poweroff": ("/usr/bin/sudo", "-n", "/usr/sbin/poweroff"),
+}
+
 _logo_cache = None
 
 
@@ -280,6 +293,18 @@ def logo_bytes():
         except OSError:
             _logo_cache = b""
     return _logo_cache
+
+
+def render_menu():
+    try:
+        with open(MENU_HTML, encoding="utf-8") as fh:
+            page = fh.read()
+    except OSError as exc:
+        return f"<h1>kiosk menu</h1><p>missing {MENU_HTML}: {exc}</p>"
+    return (
+        page.replace("__HOSTNAME__", socket.gethostname())
+        .replace("__TARGET__", display_target(TARGET_URL))
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -304,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
             with _state_lock:
                 snapshot = dict(_state)
             self._send(200, json.dumps(snapshot), "application/json")
+        elif path == "/menu":
+            self._send(200, render_menu(), "text/html; charset=utf-8")
         elif path == "/logo.png":
             icon = logo_bytes()
             if icon:
@@ -314,6 +341,34 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "ok", "text/plain; charset=utf-8")
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
+
+    def do_POST(self):  # noqa: N802 - BaseHTTPRequestHandler API
+        path = self.path.split("?", 1)[0]
+        if not path.startswith("/api/menu/"):
+            self._send(404, "not found", "text/plain; charset=utf-8")
+            return
+        action = path.rsplit("/", 1)[-1]
+        if action not in MENU_ACTIONS:
+            self._send(
+                400,
+                json.dumps({"ok": False, "detail": f"unknown action {action!r}"}),
+                "application/json",
+            )
+            return
+        try:
+            result = subprocess.run(
+                MENU_ACTIONS[action], capture_output=True, text=True, timeout=20
+            )
+            ok = result.returncode == 0
+            detail = (result.stderr or result.stdout).strip()[:400] or f"exit {result.returncode}"
+        except (OSError, subprocess.SubprocessError) as exc:
+            ok, detail = False, str(exc)
+        print(f"kiosk-splash: menu action {action}: {'ok' if ok else 'failed'} {detail}", flush=True)
+        self._send(
+            200 if ok else 500,
+            json.dumps({"ok": ok, "action": action, "detail": detail}),
+            "application/json",
+        )
 
     do_HEAD = do_GET
 

@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Minimal Chrome DevTools Protocol client for the kiosk browser.
+
+Chromium runs with --remote-debugging-port (localhost only), so this drives the
+browser that is already on screen instead of starting a second one.
+
+    kiosk-cdp url               print the page URL
+    kiosk-cdp navigate <url>    navigate the page
+    kiosk-cdp reload            reload the page
+    kiosk-cdp eval <js>         evaluate an expression in the page
+"""
+
+import base64
+import json
+import os
+import socket
+import struct
+import sys
+import urllib.request
+
+PORT = int(os.environ.get("KIOSK_CDP_PORT", "9222"))
+
+
+def find_page():
+    with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/list", timeout=5) as fh:
+        targets = json.load(fh)
+    for target in targets:
+        if target.get("type") == "page":
+            return target
+    raise SystemExit("kiosk-cdp: no page target (is chromium running?)")
+
+
+class WebSocket:
+    """Just enough RFC 6455 for one small text frame in each direction."""
+
+    def __init__(self, url, timeout=10):
+        _, _, rest = url.partition("ws://")
+        hostport, _, path = rest.partition("/")
+        host, _, port = hostport.partition(":")
+        self.sock = socket.create_connection((host, int(port or 80)), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall(
+            (
+                f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\n"
+                "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            ).encode()
+        )
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise SystemExit("kiosk-cdp: handshake failed")
+            head += chunk
+        if b"101" not in head.split(b"\r\n", 1)[0]:
+            raise SystemExit(f"kiosk-cdp: handshake rejected: {head.split(b'\\r\\n', 1)[0]!r}")
+
+    def _read(self, count):
+        buf = b""
+        while len(buf) < count:
+            chunk = self.sock.recv(count - len(buf))
+            if not chunk:
+                raise SystemExit("kiosk-cdp: connection closed")
+            buf += chunk
+        return buf
+
+    def send_text(self, text):
+        payload = text.encode()
+        header = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header += struct.pack("!H", length)
+        else:
+            header.append(0x80 | 127)
+            header += struct.pack("!Q", length)
+        mask = os.urandom(4)
+        header += mask
+        self.sock.sendall(bytes(header) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+    def recv_text(self):
+        while True:
+            first, second = self._read(2)
+            opcode = first & 0x0F
+            length = second & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read(8))[0]
+            data = self._read(length) if length else b""
+            if opcode == 0x1:
+                return data.decode()
+            if opcode == 0x9:  # ping -> pong
+                self.sock.sendall(bytes([0x8A, 0x80]) + os.urandom(4))
+            elif opcode == 0x8:
+                raise SystemExit("kiosk-cdp: connection closed by chromium")
+
+
+def command(ws, method, params=None, ident=1):
+    ws.send_text(json.dumps({"id": ident, "method": method, "params": params or {}}))
+    while True:
+        message = json.loads(ws.recv_text())
+        if message.get("id") == ident:
+            if "error" in message:
+                raise SystemExit(f"kiosk-cdp: {message['error']}")
+            return message.get("result", {})
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        raise SystemExit(__doc__)
+    page = find_page()
+    if args[0] == "url":
+        print(page.get("url", ""))
+        return
+    ws = WebSocket(page["webSocketDebuggerUrl"])
+    if args[0] == "navigate" and len(args) > 1:
+        command(ws, "Page.navigate", {"url": args[1]})
+    elif args[0] == "reload":
+        command(ws, "Page.reload", {"ignoreCache": True})
+    elif args[0] == "eval" and len(args) > 1:
+        result = command(ws, "Runtime.evaluate", {
+            "expression": " ".join(args[1:]),
+            "returnByValue": True,
+            "awaitPromise": True,
+        })
+        print(json.dumps(result.get("result", {}).get("value")))
+    else:
+        raise SystemExit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

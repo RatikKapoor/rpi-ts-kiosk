@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""HDMI-CEC bridge: the TV remote becomes a controller for the kiosk.
+
+The television's buttons arrive as CEC USER_CONTROL_PRESSED messages. The kernel
+is supposed to translate those into key events via rc-cec, but it drops them on
+this platform (adapter advertises RC passthrough, rc device has the cec protocol
+and keymap, and still nothing reaches /dev/input), so this daemon reads the CEC
+traffic itself:
+
+  arrows / OK / digits / media keys  -> key presses in the compositor (wtype)
+  menu-ish buttons                   -> the on-screen kiosk menu
+
+--no-rc-passthrough keeps the kernel out of the way, so a future kernel that
+does work cannot double-fire every button.
+"""
+
+import glob
+import os
+import re
+import subprocess
+import sys
+import time
+
+CDP = "/usr/local/bin/kiosk-cdp"
+CEC_CTL = "/usr/bin/cec-ctl"
+WTYPE = "/usr/bin/wtype"
+MENU_URL = "http://127.0.0.1:8099/menu"
+# Some TVs repeat a press or send it twice in quick succession; a second
+# identical button inside this window is dropped.
+DEBOUNCE_S = 0.25
+
+# Buttons that open the overlay menu instead of acting on the page.
+MENU_BUTTONS = {
+    "root menu",
+    "setup menu",
+    "contents menu",
+    "favorite menu",
+    "media top menu",
+    "media context menu",
+    "display information",
+    "exit",
+}
+
+# Everything else the page should feel as a real key press.
+KEYMAP = {
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "select": "Return",
+    "enter": "Return",
+    "play": "space",
+    "pause": "space",
+    "stop": "Escape",
+    "forward": "Right",
+    "backward": "Left",
+    "channel up": "Page_Up",
+    "channel down": "Page_Down",
+}
+KEYMAP.update({f"number {n}": str(n) for n in range(10)})
+
+UI_CMD = re.compile(r"ui-cmd: (.*?)\s*\(0x([0-9a-fA-F]+)\)")
+
+
+def log(*parts):
+    print("kiosk-cec:", *parts, flush=True)
+
+
+def env_file(path):
+    values = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                values[key.strip()] = value.strip().strip("'\"")
+    except OSError:
+        pass
+    return values
+
+
+ENV = {**env_file("/etc/kiosk/kiosk.env"), **env_file("/etc/kiosk/site.env")}
+DEBUG = ENV.get("KIOSK_CEC_DEBUG", "").strip() not in ("", "0", "false")
+TARGET = ENV.get("KIOSK_URL", "")
+RUNTIME_DIR = ENV.get("XDG_RUNTIME_DIR") or "/run/kiosk-xdg"
+
+
+def wayland_display():
+    sockets = sorted(glob.glob(os.path.join(RUNTIME_DIR, "wayland-*")))
+    return os.path.basename(sockets[0]) if sockets else ""
+
+
+def key(keysym):
+    display = wayland_display()
+    if not display:
+        log(f"no wayland socket in {RUNTIME_DIR} yet, dropping {keysym}")
+        return
+    env = dict(os.environ, WAYLAND_DISPLAY=display)
+    try:
+        subprocess.run([WTYPE, "-k", keysym], env=env, timeout=5, capture_output=True)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"wtype failed for {keysym}: {exc}")
+
+
+def cdp(*args):
+    try:
+        return subprocess.run([CDP, *args], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"cdp {' '.join(args)} failed: {exc}")
+        return None
+
+
+def toggle_menu():
+    result = cdp("url")
+    if result is None:
+        return
+    if result.stdout.strip().startswith(MENU_URL):
+        cdp("navigate", TARGET)
+        log("menu closed")
+    else:
+        cdp("navigate", MENU_URL)
+        log("menu opened")
+
+
+class PressTracker:
+    """Decides which PRESSED messages are real taps.
+
+    A press stays open until its RELEASED arrives, so a duplicated PRESSED does
+    nothing. A TV that never sends RELEASED would wedge that check, so an open
+    press also expires, and identical buttons inside DEBOUNCE_S are dropped.
+    """
+
+    def __init__(self, debounce=DEBOUNCE_S, stuck_after=1.0):
+        self.debounce = debounce
+        self.stuck_after = stuck_after
+        self.open = False
+        self.last_name = ""
+        self.last_at = 0.0
+
+    def begin(self, now):
+        """True if this PRESSED starts a tap we should act on."""
+        if self.open and now - self.last_at < self.stuck_after:
+            return False
+        self.open = True
+        self.last_at = now
+        return True
+
+    def release(self):
+        self.open = False
+
+    def accept(self, name, now):
+        if name == self.last_name and now - self.last_at < self.debounce:
+            return False
+        self.last_name = name
+        self.last_at = now
+        return True
+
+
+TRACKER = PressTracker()
+
+
+class Bridge:
+    """Turns cec-ctl output lines into kiosk actions."""
+
+    def __init__(self, press, key_sender, menu):
+        self.press = press
+        self.key_sender = key_sender
+        self.menu = menu
+        self.pending = False
+
+    def on_line(self, line, now=None):
+        now = time.monotonic() if now is None else now
+        if "USER_CONTROL_PRESSED" in line:
+            self.pending = self.press.begin(now)
+            return
+        if "USER_CONTROL_RELEASED" in line:
+            self.press.release()
+            self.pending = False
+            return
+        if not self.pending or "ui-cmd:" not in line:
+            return
+        self.pending = False
+        match = UI_CMD.search(line)
+        if not match:
+            return
+        name = match.group(1).strip().lower()
+        if not self.press.accept(name, now):
+            log(f"button {name!r} ignored (debounce)")
+            return
+        log(f"button {name!r} (0x{int(match.group(2), 16):02x})")
+        if name in MENU_BUTTONS:
+            self.menu()
+            return
+        keysym = KEYMAP.get(name)
+        if keysym:
+            self.key_sender(keysym)
+            if DEBUG:
+                log(f"injected {keysym}")
+
+
+def start_cec_ctl():
+    try:
+        device = subprocess.run(
+            ["/usr/local/bin/kiosk-cec-device"], capture_output=True, text=True, timeout=15
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"cannot find the CEC adapter: {exc}")
+        return None
+    if not device:
+        log("no connected HDMI-CEC adapter")
+        return None
+    osd = ENV.get("KIOSK_CEC_OSD_NAME") or os.uname().nodename
+    log(f"holding {device} as {osd!r}")
+    return subprocess.Popen(
+        [
+            CEC_CTL,
+            "-d",
+            device,
+            "--playback",
+            "--no-rc-passthrough",
+            "--osd-name",
+            osd,
+            # Plain follower receive: "monitor" mode needs CAP_SYS_ADMIN and is
+            # refused for the kiosk user, and we only care about messages the TV
+            # addresses to us anyway.
+            "--wait-for-msgs",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+        bufsize=1,
+    )
+
+
+def main():
+    while True:
+        process = start_cec_ctl()
+        if process is None:
+            time.sleep(10)
+            continue
+        bridge = Bridge(TRACKER, key, toggle_menu)
+        for line in process.stdout:
+            if DEBUG:
+                log(f"raw: {line.rstrip()}")
+            bridge.on_line(line)
+        process.wait()
+        log("cec-ctl exited, restarting")
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

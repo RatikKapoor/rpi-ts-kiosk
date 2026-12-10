@@ -1,0 +1,16 @@
+[Unit]
+Description=HDMI-CEC bridge: TV remote as kiosk controller
+After=kiosk.service
+
+[Service]
+Type=simple
+User=kiosk
+Group=kiosk
+Environment=HOME=/var/lib/kiosk
+Environment=XDG_RUNTIME_DIR=/run/kiosk-xdg
+ExecStart=/usr/local/bin/kiosk-cec
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
