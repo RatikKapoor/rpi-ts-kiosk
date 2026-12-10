@@ -1,6 +1,5 @@
 [Unit]
 Description=Chromium kiosk session (cage compositor)
-Documentation=file:///usr/local/share/doc/rpi-kiosk/README.md
 After=NetworkManager-wait-online.service kiosk-splash.service
 Wants=kiosk-splash.service kiosk-tailscale-up.service
 Conflicts=getty@tty1.service
