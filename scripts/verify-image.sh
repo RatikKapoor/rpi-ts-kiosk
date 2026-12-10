@@ -16,15 +16,21 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 COMPRESSED="$(ls -t "$DEPLOY_DIR"/*.img.xz 2>/dev/null | head -n1 || true)"
 PLAIN="$(ls -t "$DEPLOY_DIR"/*.img 2>/dev/null | head -n1 || true)"
+STAMP_FILE="$(dirname "$RAW_IMG")/.verify-image.stamp"
+
+# size + mtime + path: reuses the decompressed copy only while the source image
+# is unchanged (a stale copy would silently verify the wrong build).
+signature() { printf '%s %s %s' "$(wc -c <"$1")" "$(date -r "$1" +%s)" "$1"; }
 
 mkdir -p "$(dirname "$RAW_IMG")"
 
 if [ -n "$COMPRESSED" ]; then
-	if [ -f "$RAW_IMG" ] && [ "$RAW_IMG" -nt "$COMPRESSED" ]; then
-		echo ">> reusing $RAW_IMG"
+	if [ -f "$RAW_IMG" ] && [ "$(cat "$STAMP_FILE" 2>/dev/null)" = "$(signature "$COMPRESSED")" ]; then
+		echo ">> reusing the decompressed copy of $(basename "$COMPRESSED")"
 	else
 		echo ">> decompressing $COMPRESSED"
-		xz -dc "$COMPRESSED" > "$RAW_IMG"
+		xz -dc "$COMPRESSED" >"$RAW_IMG"
+		signature "$COMPRESSED" >"$STAMP_FILE"
 	fi
 elif [ -n "$PLAIN" ]; then
 	echo ">> using $PLAIN"
