@@ -1,8 +1,12 @@
 #!/bin/bash
 #
-# Runs as the `kiosk` user (kiosk.service). Starts cage — a Wayland kiosk
-# compositor that hosts exactly one fullscreen client — with Chromium on the
-# local splash page. When Chromium exits, cage exits, and systemd restarts both.
+# Runs as the `kiosk` user (kiosk.service).
+#
+# Starts sway as a bare compositor (no bar, no desktop, no reachable window
+# management) and Chromium fullscreen on the local splash page. Chromium is a
+# sibling process, not a sway client started via `exec`, so that this service
+# lives exactly as long as the browser: when it exits, the session ends and
+# systemd restarts both.
 set -eu
 
 . /etc/kiosk/kiosk.env
@@ -11,12 +15,15 @@ set -eu
 [ -n "${KIOSK_URL:-}" ] || { echo "kiosk-session: KIOSK_URL is unset" >&2; exit 1; }
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/kiosk-xdg}"
-export XCURSOR_PATH=/usr/share/icons
 export XDG_CACHE_HOME="${HOME:-/var/lib/kiosk}/.cache"
+export XCURSOR_PATH=/usr/share/icons
+export XCURSOR_SIZE="${XCURSOR_SIZE:-24}"
+if [ -n "${XCURSOR_THEME:-}" ]; then
+	export XCURSOR_THEME
+fi
 
 # Do not hand Chromium a "connection refused" page: wait for the splash server
-# to accept connections first (it is Wanted but not Required, so it may still
-# be starting).
+# to accept connections (it may still be starting).
 for _ in $(seq 1 30); do
 	if (exec 3<>"/dev/tcp/127.0.0.1/${KIOSK_SPLASH_PORT}") 2>/dev/null; then
 		exec 3>&-
@@ -25,8 +32,52 @@ for _ in $(seq 1 30); do
 	sleep 1
 done
 
+# Render the compositor config: copy the packaged file and append the values
+# that come from kiosk.env (sway cannot read environment variables itself).
+SWAY_CONF="${XDG_RUNTIME_DIR}/sway.conf"
+cp /etc/kiosk/sway.conf "$SWAY_CONF"
+if [ -n "${KIOSK_OUTPUT_MODE:-}" ]; then
+	printf 'output * mode %s\n' "${KIOSK_OUTPUT_MODE}" >>"$SWAY_CONF"
+fi
+if [ -n "${KIOSK_CURSOR_HIDE_MS:-}" ] && [ "${KIOSK_CURSOR_HIDE_MS}" != "0" ]; then
+	printf 'seat %s hide_cursor %s\n' "${KIOSK_SEAT:-seat0}" "${KIOSK_CURSOR_HIDE_MS}" >>"$SWAY_CONF"
+fi
+
+rm -f "${XDG_RUNTIME_DIR}"/wayland-[0-9]*
+/usr/bin/sway --config "$SWAY_CONF" &
+SWAY_PID=$!
+
+cleanup() {
+	kill "$SWAY_PID" 2>/dev/null || true
+	wait "$SWAY_PID" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# sway owns the Wayland socket name; Chromium is not its child, so discover the
+# socket and pass it on explicitly.
+WAYLAND_SOCKET=""
+for _ in $(seq 1 150); do
+	WAYLAND_SOCKET="$(find "$XDG_RUNTIME_DIR" -maxdepth 1 -name 'wayland-*' -type s -print -quit 2>/dev/null || true)"
+	[ -n "$WAYLAND_SOCKET" ] && break
+	if ! kill -0 "$SWAY_PID" 2>/dev/null; then
+		echo "kiosk-session: sway exited during startup" >&2
+		exit 1
+	fi
+	sleep 0.2
+done
+if [ -z "$WAYLAND_SOCKET" ]; then
+	echo "kiosk-session: sway did not create a Wayland socket" >&2
+	exit 1
+fi
+export WAYLAND_DISPLAY="$(basename "$WAYLAND_SOCKET")"
+echo "kiosk-session: compositor up on ${WAYLAND_DISPLAY}"
+
 # shellcheck disable=SC2086 # KIOSK_CHROMIUM_FLAGS is an intentionally split list
-exec /usr/bin/cage -d -m "${KIOSK_MONITOR_MODE}" -- /usr/bin/chromium \
+/usr/bin/chromium \
 	--user-data-dir="${KIOSK_PROFILE_DIR}" \
 	${KIOSK_CHROMIUM_FLAGS} \
-	"${KIOSK_SPLASH_URL}"
+	"${KIOSK_SPLASH_URL}" &
+CHROME_PID=$!
+
+wait "$CHROME_PID" || true
+echo "kiosk-session: chromium exited, ending the session"

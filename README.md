@@ -7,7 +7,7 @@ no first-boot wizard.
 Boot chain:
 
 ```
-power on ──► Wi-Fi (WPA2) ──► tailscale up ──► cage (Wayland kiosk) ──► Chromium
+power on ──► Wi-Fi (WPA2) ──► tailscale up ──► sway (bare compositor) ──► Chromium
                                                                         │
                         local splash page on 127.0.0.1:8099 ◄──────────┘
                                     │  probes link / clock / tailnet / target
@@ -56,7 +56,8 @@ make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
 |---|---|
 | `/etc/kiosk/kiosk.env` | tunables: Chromium flags, probe cadence, monitor mode |
 | `/etc/kiosk/site.env` | generated: `KIOSK_URL`, tailnet hostname, schedule |
-| `/usr/local/bin/kiosk-session` | launches `cage` + Chromium |
+| `/usr/local/bin/kiosk-session` | launches `sway` + Chromium |
+| `/etc/kiosk/sway.conf` | compositor config (no bar, no borders, black background) |
 | `/usr/local/bin/kiosk-splash.py` | local status/redirect server |
 | `/usr/local/bin/kiosk-tailscale-up` | idempotent `tailscale up` with retries |
 | `/usr/local/bin/kiosk-watchdog` | restarts a wedged browser |
@@ -80,9 +81,17 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
   `iw reg set <code>` when that specific network connects — same radio, so it
   applies globally while connected (a vendor driver may ignore it; it then just
   logs and continues).
-- **`cage`, not a desktop.** cage is a Wayland kiosk compositor that hosts one
-  maximized client. `seatd` gives it the DRM device without a PAM session, so
-  the kiosk is a plain system service — no getty autologin, no `graphical.target`.
+- **`sway`, not a desktop.** sway runs as a bare compositor (no bar, no
+  borders, no reachable window management) with Chromium as its only client.
+  `seatd` gives it the DRM device without a PAM session, so the kiosk is a plain
+  system service — no getty autologin, no `graphical.target`. Chromium is a
+  *sibling* of the compositor, so the systemd unit's lifetime tracks the
+  browser: if Chromium dies, the session ends and restarts.
+- **The pointer hides itself.** `seat seat0 hide_cursor <KIOSK_CURSOR_HIDE_MS>`
+  hides the cursor after 1.5 s without movement and shows it again on the next
+  movement. This is the reason for sway over cage, which can only hide the
+  pointer permanently (via a transparent cursor theme). `KIOSK_CURSOR_HIDE_MS=0`
+  keeps it visible; `KIOSK_OUTPUT_MODE=1920x1080` pins the video mode.
 - **Chromium starts *before* the tailnet is up.** It is pointed at the splash
   server, which polls and redirects. Waiting for the network before painting
   was the alternative; it costs 20-40 s of black screen.
@@ -127,6 +136,9 @@ Local recovery, if the kiosk is not on the tailnet: plug in a keyboard and use
 | "Target page: unreachable" | tailnet ACLs do not allow this node to reach the target, or MagicDNS is disabled |
 | Chromium exits immediately, journal says "No usable sandbox" | append `--no-sandbox` to `KIOSK_CHROMIUM_FLAGS` in `/etc/kiosk/kiosk.env` and restart (user namespaces may be disabled by a custom `cmdline.txt`) |
 | Black screen, no splash | `journalctl -u kiosk -b`; usually the DRM/seat setup — confirm `seatd` is running and `id kiosk` includes `video` |
+| Chromium exits with SIGABRT / `Failed to get the path for 1001` | `/var/lib/kiosk` is not owned by `kiosk`, so it cannot write its profile or crash database |
+| GPU process restart loop (`gl=none,angle=none not found`) | remove `--use-gl=egl` from `KIOSK_CHROMIUM_FLAGS`; Chromium 156 only accepts ANGLE backends |
+| Cursor never disappears | `KIOSK_CURSOR_HIDE_MS` is `0`/empty, or the pointer device keeps reporting motion |
 | Video stutters | drop `--enable-features=VaapiVideoDecoder` from `KIOSK_CHROMIUM_FLAGS` |
 
 ## Repository layout
@@ -147,7 +159,7 @@ pi-gen/                  RPi-Distro/pi-gen, arm64 branch, pinned as a submodule
 Conventional Commits, SemVer tags:
 
 ```bash
-git commit -m "fix(kiosk): keep cage on tty1 when a keyboard is present"
+git commit -m "fix(kiosk): keep sway on tty1 when a keyboard is present"
 make release NEW_VERSION=0.2.0 && git push --follow-tags
 ```
 

@@ -21,8 +21,8 @@ if ! curl -fsS -m 5 -o /dev/null "http://127.0.0.1:${KIOSK_SPLASH_PORT}/healthz"
 	problems+=("splash server is not answering on port ${KIOSK_SPLASH_PORT}")
 fi
 
-if ! pgrep -x cage >/dev/null 2>&1; then
-	problems+=("cage is not running")
+if ! pgrep -x sway >/dev/null 2>&1; then
+	problems+=("sway is not running")
 fi
 
 if ! pgrep -x chromium >/dev/null 2>&1; then
@@ -31,7 +31,7 @@ fi
 
 # A process stuck in uninterruptible sleep (usually a dying SD card or GPU)
 # will never make progress.
-for pid in $(pgrep -x cage; pgrep -x chromium); do
+for pid in $(pgrep -x sway; pgrep -x chromium); do
 	state=$(awk '{print $3}' "/proc/${pid}/stat" 2>/dev/null || true)
 	case "$state" in
 		D|Z) problems+=("pid ${pid} is stuck in state ${state}") ;;
