@@ -33,8 +33,20 @@ EOF
 # Keep the console from blanking while the splash screen is up (KMS takes over
 # once the compositor starts, but the first seconds happen on the framebuffer console).
 CMDLINE="${ROOTFS_DIR}/boot/firmware/cmdline.txt"
-if [ -f "${CMDLINE}" ] && ! grep -q 'consoleblank=' "${CMDLINE}"; then
-	sed -i -e 's/[[:space:]]*$//' -e 's/$/ consoleblank=0/' "${CMDLINE}"
+if [ -f "${CMDLINE}" ]; then
+	# consoleblank=0: the display must not blank while the splash page is up.
+	# quiet: no kernel messages on the console (they are in the journal); the
+	# first visible thing should be the kiosk splash page.
+	# logo.nologo: drop the kernel's Raspberry Pi logo.
+	for arg in consoleblank=0 quiet logo.nologo; do
+		grep -q "\b${arg}\b" "${CMDLINE}" || sed -i -e 's/[[:space:]]*$//' -e "s/\$/ ${arg}/" "${CMDLINE}"
+	done
+fi
+
+# No firmware rainbow either: the screen stays black until the kiosk splash.
+CONFIG_TXT="${ROOTFS_DIR}/boot/firmware/config.txt"
+if [ -f "${CONFIG_TXT}" ] && ! grep -q '^disable_splash=1' "${CONFIG_TXT}"; then
+	printf '\n# rpi-kiosk: no firmware rainbow; the kiosk splash page is the boot screen\ndisable_splash=1\n' >> "${CONFIG_TXT}"
 fi
 
 # Authoritative timezone. pi-gen's stage2 writes it, but its non-interactive

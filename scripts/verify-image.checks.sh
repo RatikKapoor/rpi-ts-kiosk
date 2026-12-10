@@ -257,6 +257,8 @@ contains "$ROOT/etc/systemd/system/kiosk-nightly.timer" 'OnCalendar=\*-\*-\* [0-
 	"nightly timer has a schedule"
 
 echo ">> boot behaviour"
+contains "$ROOT/etc/systemd/system/kiosk.service" '^After=kiosk-splash\.service$' \
+	"kiosk paints without waiting for the network"
 DEFAULT_TARGET="$(readlink "$ROOT/etc/systemd/system/default.target" 2>/dev/null || true)"
 case "${DEFAULT_TARGET##*/}" in
 	multi-user.target) ok "boots to multi-user.target" ;;

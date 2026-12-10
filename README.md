@@ -114,6 +114,11 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
   kills any WebRTC connection that was established moments earlier — which looks
   exactly like the page crashing and reloading. After a 90 s grace period the
   page opens anyway, so a network without NTP still shows the kiosk.
+- **The kiosk splash page is the boot screen.** `disable_splash=1`,
+  `logo.nologo` and `quiet` keep the firmware, kernel logo and console text off
+  the screen, so the first thing visible is the splash page with the frog and
+  the four boot checks. `kiosk.service` does not wait for the network before
+  starting, because the page only needs localhost until it polls the target.
 - **The splash logo is generated, not hand-drawn.** `scripts/gen-logo.sh <source.png>`
   converts artwork into white line art on transparency (dark strokes become
   white, everything else transparent) at the size the splash page uses.
