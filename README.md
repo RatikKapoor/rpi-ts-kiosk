@@ -59,6 +59,7 @@ make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
 | `/usr/local/bin/kiosk-session` | launches `sway` + Chromium |
 | `/etc/kiosk/sway.conf` | compositor config (no bar, no borders, black background) |
 | `/usr/local/bin/kiosk-splash.py` | local status/redirect server |
+| `/usr/local/share/kiosk/logo.png` | splash icon, white line art on transparent |
 | `/usr/local/bin/kiosk-tailscale-up` | idempotent `tailscale up` with retries |
 | `/usr/local/bin/kiosk-watchdog` | restarts a wedged browser |
 | `/etc/NetworkManager/system-connections/rpi-kiosk-wifi-<n>.nmconnection` | Wi-Fi profiles, lowest number wins (0600) |
@@ -103,6 +104,11 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
 - **The clock matters.** A Pi has no RTC, and a 1970 clock breaks TLS. The
   splash reports the clock as a separate check, so a certificate error tells
   you *why*.
+- **The splash logo is generated, not hand-drawn.** `scripts/gen-logo.sh <source.png>`
+  converts artwork into white line art on transparency (dark strokes become
+  white, everything else transparent) at the size the splash page uses.
+  Credentials in `KIOSK_URL` query parameters (`pwd`, `token`, ...) are masked
+  on the splash page, which anyone standing in front of the kiosk can read.
 - **Failure recovery.** `kiosk.service` is `Restart=always`; a watchdog timer
   restarts the browser after 3 bad checks; a nightly restart bounds leaks;
   `RuntimeWatchdogSec=60` reboots a hung board if the SoC watchdog is present.
@@ -139,6 +145,7 @@ Local recovery, if the kiosk is not on the tailnet: plug in a keyboard and use
 | Chromium exits with SIGABRT / `Failed to get the path for 1001` | `/var/lib/kiosk` is not owned by `kiosk`, so it cannot write its profile or crash database |
 | GPU process restart loop (`gl=none,angle=none not found`) | remove `--use-gl=egl` from `KIOSK_CHROMIUM_FLAGS`; Chromium 156 only accepts ANGLE backends |
 | Cursor never disappears | `KIOSK_CURSOR_HIDE_MS` is `0`/empty, or the pointer device keeps reporting motion |
+| No icon on the splash page | `/usr/local/share/kiosk/logo.png` is missing; `curl -I 127.0.0.1:8099/logo.png` should return 200 |
 | Video stutters | drop `--enable-features=VaapiVideoDecoder` from `KIOSK_CHROMIUM_FLAGS` |
 
 ## Repository layout

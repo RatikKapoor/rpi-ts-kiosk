@@ -23,12 +23,14 @@ import subprocess
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ENV_FILES = ("/etc/kiosk/kiosk.env", "/etc/kiosk/site.env")
 SPLASH_HTML = "/usr/local/share/kiosk/splash.html"
+SPLASH_LOGO = "/usr/local/share/kiosk/logo.png"
 AUTHKEY = "/etc/tailscale/authkey"
 
 # The oldest plausible build date: below this the clock has not been set yet,
@@ -152,6 +154,46 @@ PROBES = {
     "target": probe_target,
 }
 
+# Query parameters that must not be printed on the splash page, which is what
+# anyone standing in front of the kiosk can read.
+SENSITIVE_PARAMS = frozenset(
+    {
+        "usr",
+        "user",
+        "username",
+        "pwd",
+        "pass",
+        "password",
+        "token",
+        "key",
+        "apikey",
+        "secret",
+        "auth",
+    }
+)
+
+
+def display_target(url):
+    """The target URL with credential-looking query values masked."""
+    if not url:
+        return "not configured"
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    if not parts.query:
+        return url
+    masked = [
+        (name, "***" if name.lower() in SENSITIVE_PARAMS else value)
+        for name, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    ]
+    # Built by hand: urlencode() would turn the mask into %2A%2A%2A.
+    query = "&".join(
+        f"{urllib.parse.quote(name, safe='')}={value if value == '***' else urllib.parse.quote(value, safe='')}"
+        for name, value in masked
+    )
+    return urllib.parse.urlunsplit(parts._replace(query=query))
+
 _state_lock = threading.Lock()
 _state = {
     "hostname": socket.gethostname(),
@@ -201,9 +243,24 @@ def render_page():
         return f"<h1>kiosk splash</h1><p>missing {SPLASH_HTML}: {exc}</p>"
     return (
         page.replace("__HOSTNAME__", socket.gethostname())
-        .replace("__TARGET__", TARGET_URL or "not configured")
+        .replace("__TARGET__", display_target(TARGET_URL))
         .replace("__POLL_MS__", str(int(INTERVAL * 1000)))
     )
+
+
+_logo_cache = None
+
+
+def logo_bytes():
+    """The splash icon, read once. Empty when the image has no logo installed."""
+    global _logo_cache
+    if _logo_cache is None:
+        try:
+            with open(SPLASH_LOGO, "rb") as fh:
+                _logo_cache = fh.read()
+        except OSError:
+            _logo_cache = b""
+    return _logo_cache
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -211,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _send(self, code, body, content_type):
-        payload = body.encode("utf-8")
+        payload = body if isinstance(body, bytes) else body.encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
@@ -228,6 +285,12 @@ class Handler(BaseHTTPRequestHandler):
             with _state_lock:
                 snapshot = dict(_state)
             self._send(200, json.dumps(snapshot), "application/json")
+        elif path == "/logo.png":
+            icon = logo_bytes()
+            if icon:
+                self._send(200, icon, "image/png")
+            else:
+                self._send(404, "no logo installed", "text/plain; charset=utf-8")
         elif path == "/healthz":
             self._send(200, "ok", "text/plain; charset=utf-8")
         else:

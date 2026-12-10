@@ -24,3 +24,7 @@ deploy/
 # Python bytecode
 __pycache__/
 *.pyc
+
+# Local source artwork (stock/watermarked images are not committed; the
+derived icon lives in stage-kiosk/overlay/usr/local/share/kiosk/logo.png)
+assets/
