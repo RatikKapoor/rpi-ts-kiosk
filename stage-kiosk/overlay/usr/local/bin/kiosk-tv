@@ -6,7 +6,7 @@
 #   kiosk-tv standby   put the TV into standby
 #   kiosk-tv status    ask the TV for its power state
 #
-# Usable over SSH:  ssh admin@froggy-kiosk kiosk-tv on
+# Usable over SSH:  ssh admin@<host> kiosk-tv on
 set -eu
 
 . /etc/kiosk/kiosk.env 2>/dev/null || true

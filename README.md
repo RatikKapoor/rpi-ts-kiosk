@@ -147,9 +147,9 @@ sudo journalctl -u kiosk -u kiosk-splash -f
 Control the television (works over SSH):
 
 ```bash
-ssh admin@froggy-kiosk kiosk-tv on        # wake the TV and switch it to this input
-ssh admin@froggy-kiosk kiosk-tv status    # ask the TV for its power state
-ssh admin@froggy-kiosk kiosk-tv standby   # put the TV into standby
+ssh admin@$TARGET_HOSTNAME kiosk-tv on        # wake the TV and switch it to this input
+ssh admin@$TARGET_HOSTNAME kiosk-tv status    # ask the TV for its power state
+ssh admin@$TARGET_HOSTNAME kiosk-tv standby   # put the TV into standby
 ```
 
 The TV remote drives the kiosk: arrows/OK/digits/media keys are forwarded to the
@@ -159,7 +159,7 @@ page, and the menu-ish buttons (`root menu`, `setup menu`, `contents menu`,
 The same actions are reachable from anywhere on the tailnet:
 
 ```bash
-curl -X POST http://froggy-kiosk:8099/api/menu/reload      # also: tv-on, restart-kiosk, reboot, poweroff
+curl -X POST http://$TARGET_HOSTNAME:8099/api/menu/reload      # also: tv-on, restart-kiosk, reboot, poweroff
 ```
 
 Change the displayed page without rebuilding:
