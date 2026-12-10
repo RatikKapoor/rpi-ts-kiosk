@@ -120,6 +120,14 @@ done
 echo ">> kiosk session"
 contains "$ROOT/usr/local/bin/kiosk-session" 'sway' "kiosk-session starts sway"
 contains "$ROOT/usr/local/bin/kiosk-session" 'WAYLAND_DISPLAY' "kiosk-session passes the Wayland display to chromium"
+# The watchdog must look for the compositor that is actually running: a stale
+# check restarts the whole kiosk every few minutes, forever.
+contains "$ROOT/usr/local/bin/kiosk-watchdog" 'pgrep -x sway' "watchdog looks for sway"
+if grep -qE 'pgrep -x cage' "$ROOT/usr/local/bin/kiosk-watchdog"; then
+	fail "watchdog still looks for cage; it would restart the kiosk every 3 minutes"
+else
+	ok "watchdog has no stale compositor check"
+fi
 exists "$ROOT/etc/kiosk/sway.conf" "compositor config"
 contains "$ROOT/etc/kiosk/kiosk.env" '^KIOSK_CURSOR_HIDE_MS=[0-9]+' "cursor idle-hide is configurable"
 if grep -qE '^--use-gl=egl' "$ROOT/etc/kiosk/kiosk.env"; then
