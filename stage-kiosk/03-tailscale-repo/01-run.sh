@@ -15,3 +15,9 @@ chmod 0644 "${ROOTFS_DIR}${KEYRING}"
 
 echo "deb [signed-by=${KEYRING}] https://pkgs.tailscale.com/stable/debian trixie main" \
 	> "${ROOTFS_DIR}/etc/apt/sources.list.d/tailscale.list"
+
+# Refresh the package lists now: pi-gen installs the next sub-stage's packages
+# without an implicit `apt-get update`, so a brand new repo would not be seen.
+on_chroot << 'EOF'
+apt-get update
+EOF
