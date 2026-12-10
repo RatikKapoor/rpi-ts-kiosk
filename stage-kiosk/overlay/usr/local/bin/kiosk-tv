@@ -44,7 +44,11 @@ phys_payload() {
 	printf '0x%02x:0x%02x' $((a * 16 + b)) $((c * 16 + d))
 }
 
-send() { cec-ctl -d "$CEC_DEV" --playback --osd-name "$OSD_NAME" "$@"; }
+# --no-rc-passthrough matters even for a one-shot command: configuring a
+# logical address without it turns the kernel's rc-cec key mapping back on, and
+# from then on every remote press is delivered twice (once by the kernel, once
+# by kiosk-cec).
+send() { cec-ctl -d "$CEC_DEV" --playback --no-rc-passthrough --osd-name "$OSD_NAME" "$@"; }
 
 case "${1:-}" in
 on)
