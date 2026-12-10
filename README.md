@@ -103,7 +103,7 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
 SSH (over the tailnet only):
 
 ```bash
-ssh admin@rpi-kiosk            # key-only auth
+ssh admin@<TARGET_HOSTNAME>           # key-only auth
 sudo journalctl -u kiosk -u kiosk-splash -f
 ```
 

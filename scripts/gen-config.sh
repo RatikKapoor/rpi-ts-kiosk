@@ -57,7 +57,7 @@ load_env_file() {
 load_env_file "$ENV_FILE"
 
 # --- defaults --------------------------------------------------------------
-TARGET_HOSTNAME="${TARGET_HOSTNAME:-rpi-kiosk}"
+TARGET_HOSTNAME="${TARGET_HOSTNAME:-}"
 IMG_NAME="${IMG_NAME:-$TARGET_HOSTNAME}"
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASSWORDLESS_SUDO="${ADMIN_PASSWORDLESS_SUDO:-1}"
