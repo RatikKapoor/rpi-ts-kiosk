@@ -2,7 +2,6 @@
 Description=Record a clean shutdown
 DefaultDependencies=no
 Before=shutdown.target umount.target
-Conflicts=reboot.target
 
 [Service]
 Type=oneshot
