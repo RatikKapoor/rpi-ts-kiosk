@@ -100,7 +100,7 @@ echo ">> kiosk payload"
 for f in /etc/kiosk/kiosk.env /etc/kiosk/site.env \
 	/usr/local/bin/kiosk-session /usr/local/bin/kiosk-splash.py \
 	/usr/local/bin/kiosk-tailscale-up /usr/local/bin/kiosk-watchdog \
-	/usr/local/share/kiosk/splash.html; do
+	/usr/local/share/kiosk/splash.html /usr/local/share/kiosk/logo.png; do
 	exists "$ROOT$f" "$f"
 done
 for f in kiosk-session kiosk-splash.py kiosk-tailscale-up kiosk-watchdog; do
@@ -108,6 +108,8 @@ for f in kiosk-session kiosk-splash.py kiosk-tailscale-up kiosk-watchdog; do
 done
 contains "$ROOT/etc/kiosk/site.env" '^KIOSK_URL=' "site.env defines KIOSK_URL"
 [ -s "$ROOT/etc/kiosk/site.env" ] || fail "site.env is empty"
+contains "$ROOT/usr/local/share/kiosk/splash.html" 'src="/logo.png"' "splash page references the logo"
+contains "$ROOT/usr/local/bin/kiosk-splash.py" '"/logo.png"' "splash server serves the logo"
 
 echo ">> runtime packages"
 for bin in /usr/bin/sway /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3 /usr/sbin/iw; do
