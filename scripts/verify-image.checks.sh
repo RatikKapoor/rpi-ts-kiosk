@@ -110,9 +110,27 @@ contains "$ROOT/etc/kiosk/site.env" '^KIOSK_URL=' "site.env defines KIOSK_URL"
 [ -s "$ROOT/etc/kiosk/site.env" ] || fail "site.env is empty"
 
 echo ">> runtime packages"
-for bin in /usr/bin/cage /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3 /usr/sbin/iw; do
+for bin in /usr/bin/sway /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3 /usr/sbin/iw; do
 	exists "$ROOT$bin" "$bin"
 done
+[ -e "$ROOT/usr/bin/cage" ] && fail "cage is still installed alongside sway" || ok "no leftover cage";
+
+echo ">> kiosk session"
+contains "$ROOT/usr/local/bin/kiosk-session" 'sway' "kiosk-session starts sway"
+contains "$ROOT/usr/local/bin/kiosk-session" 'WAYLAND_DISPLAY' "kiosk-session passes the Wayland display to chromium"
+exists "$ROOT/etc/kiosk/sway.conf" "compositor config"
+contains "$ROOT/etc/kiosk/kiosk.env" '^KIOSK_CURSOR_HIDE_MS=[0-9]+' "cursor idle-hide is configurable"
+if grep -qE '^--use-gl=egl' "$ROOT/etc/kiosk/kiosk.env"; then
+	fail "kiosk.env still forces --use-gl=egl (breaks the GPU process on Chromium 156)"
+else
+	ok "no --use-gl=egl flag"
+fi
+# Chromium writes its profile and crash database into $HOME; it dies at startup
+# if the account does not own it.
+KIOSK_UID_EXPECTED="$(awk -F: '$1 == "kiosk" {print $3}' "$ROOT/etc/passwd")"
+KIOSK_UID_HOME="$(stat -c '%u' "$ROOT/var/lib/kiosk" 2>/dev/null || echo missing)"
+[ "$KIOSK_UID_HOME" = "$KIOSK_UID_EXPECTED" ] && ok "kiosk home is owned by kiosk (uid $KIOSK_UID_HOME)" \
+	|| fail "kiosk home owned by uid ${KIOSK_UID_HOME}, expected ${KIOSK_UID_EXPECTED:-?} (chromium cannot write its profile)"
 
 echo ">> network"
 NM_DIR="$ROOT/etc/NetworkManager/system-connections"
@@ -207,7 +225,7 @@ case "${DEFAULT_TARGET##*/}" in
 	*) fail "default target is ${DEFAULT_TARGET:-unset}" ;;
 esac
 if [ -e "$WANTS/getty@tty1.service" ] || [ -e "$ROOT/etc/systemd/system/getty.target.wants/getty@tty1.service" ]; then
-	fail "getty@tty1 is still enabled (it would fight cage for the console)"
+	fail "getty@tty1 is still enabled (it would fight sway for the console)"
 else
 	ok "getty@tty1 is not enabled"
 fi
