@@ -27,9 +27,22 @@ WTYPE = "/usr/bin/wtype"
 MENU_URL = "http://127.0.0.1:8099/menu"
 # Some TVs repeat a press or send it twice in quick succession; a second
 # identical button inside this window is dropped.
-DEBOUNCE_S = 0.25
+DEBOUNCE_S = 0.12
 
-# Buttons that open the overlay menu instead of acting on the page.
+# Buttons that open the overlay menu instead of acting on the page. Matched by
+# CEC command code first, because the names shift between spec versions
+# (0x0d is "exit" in CEC 1.x and "back" in CEC 2.0, and the TV decides which it
+# sends us), then by name for readability.
+MENU_BUTTON_CODES = {
+    0x09,  # root menu
+    0x0A,  # setup menu
+    0x0B,  # contents menu
+    0x0C,  # favorite menu
+    0x0D,  # exit (CEC 1.x) / back (CEC 2.0)
+    0x2F,  # display information
+    0x54,  # media top menu
+    0x55,  # media context menu
+}
 MENU_BUTTONS = {
     "root menu",
     "setup menu",
@@ -39,6 +52,7 @@ MENU_BUTTONS = {
     "media context menu",
     "display information",
     "exit",
+    "back",
 }
 
 # Everything else the page should feel as a real key press.
@@ -136,25 +150,29 @@ class PressTracker:
         self.debounce = debounce
         self.stuck_after = stuck_after
         self.open = False
+        # Two clocks on purpose: "how long has this press been open" and "when
+        # did we last act" are different questions, and sharing one timestamp
+        # made every repeat of the same button look like a debounce hit.
+        self.press_at = 0.0
         self.last_name = ""
-        self.last_at = 0.0
+        self.accepted_at = 0.0
 
     def begin(self, now):
         """True if this PRESSED starts a tap we should act on."""
-        if self.open and now - self.last_at < self.stuck_after:
+        if self.open and now - self.press_at < self.stuck_after:
             return False
         self.open = True
-        self.last_at = now
+        self.press_at = now
         return True
 
     def release(self):
         self.open = False
 
     def accept(self, name, now):
-        if name == self.last_name and now - self.last_at < self.debounce:
+        if name == self.last_name and now - self.accepted_at < self.debounce:
             return False
         self.last_name = name
-        self.last_at = now
+        self.accepted_at = now
         return True
 
 
@@ -189,8 +207,9 @@ class Bridge:
         if not self.press.accept(name, now):
             log(f"button {name!r} ignored (debounce)")
             return
-        log(f"button {name!r} (0x{int(match.group(2), 16):02x})")
-        if name in MENU_BUTTONS:
+        code = int(match.group(2), 16)
+        log(f"button {name!r} (0x{code:02x})")
+        if code in MENU_BUTTON_CODES or name in MENU_BUTTONS:
             self.menu()
             return
         keysym = KEYMAP.get(name)
