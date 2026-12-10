@@ -1,0 +1,30 @@
+#!/bin/sh
+#
+# NetworkManager dispatcher: apply the regulatory domain declared for the
+# network that just came up (WIFI_<n>_COUNTRY in .env).
+#
+# The boot-time domain comes from the kernel command line
+# (cfg80211.ieee80211_regdom, set from WPA_COUNTRY) and is the right value for
+# the country the device normally lives in. This script only matters when a
+# second network lives somewhere else and uses channels the home domain does
+# not allow.
+set -u
+
+INTERFACE="${1:-}"
+ACTION="${2:-}"
+[ "$ACTION" = "up" ] || exit 0
+
+MAP=/etc/kiosk/wifi-regdom
+[ -s "$MAP" ] || exit 0
+
+CONNECTION="$(nmcli -g GENERAL.CONNECTION device show "$INTERFACE" 2>/dev/null)" || exit 0
+[ -n "$CONNECTION" ] || exit 0
+
+COUNTRY="$(awk -F'\t' -v want="$CONNECTION" '$1 == want { print $2; exit }' "$MAP")"
+[ -n "$COUNTRY" ] || exit 0
+
+if /usr/sbin/iw reg set "$COUNTRY"; then
+	logger -t kiosk-regdom "regulatory domain set to ${COUNTRY} for ${CONNECTION}"
+else
+	logger -t kiosk-regdom "could not set regulatory domain ${COUNTRY} for ${CONNECTION}"
+fi

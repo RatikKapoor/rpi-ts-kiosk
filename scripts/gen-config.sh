@@ -3,7 +3,7 @@
 # Renders build inputs from .env:
 #   pi-gen/config                      pi-gen build variables
 #   stage-kiosk/files/site.env         deployment values read at runtime
-#   stage-kiosk/files/wifi.nmconnection
+#   stage-kiosk/files/rpi-kiosk-wifi-<n>.nmconnection
 #   stage-kiosk/files/tailscale.authkey
 #
 # Fails loudly on missing or malformed values — a kiosk that cannot reach the
@@ -65,7 +65,6 @@ WPA_COUNTRY="${WPA_COUNTRY:-}"
 LOCALE_DEFAULT="${LOCALE_DEFAULT:-en_US.UTF-8}"
 KEYBOARD_KEYMAP="${KEYBOARD_KEYMAP:-us}"
 TIMEZONE_DEFAULT="${TIMEZONE_DEFAULT:-UTC}"
-WIFI_HIDDEN="${WIFI_HIDDEN:-false}"
 TS_HOSTNAME="${TS_HOSTNAME:-$TARGET_HOSTNAME}"
 TS_ACCEPT_DNS="${TS_ACCEPT_DNS:-false}"
 TS_ACCEPT_ROUTES="${TS_ACCEPT_ROUTES:-false}"
@@ -78,17 +77,42 @@ ROOTFS_READONLY="${ROOTFS_READONLY:-0}"
 errors=0
 need() { [ -n "${!1:-}" ] || { printf 'error: %s is empty (%s)\n' "$1" "$2" >&2; errors=$((errors + 1)); }; }
 
-need WIFI_SSID "the SSID to join on boot"
-need WIFI_PSK  "the WPA2 passphrase (8-63 characters)"
 need SSH_PUBKEY "your SSH public key, e.g. $(printf '%s' "$HOME")/.ssh/id_ed25519.pub"
 need KIOSK_URL "the page to display"
 need WPA_COUNTRY "2-letter WLAN regulatory domain, e.g. US"
 need TARGET_HOSTNAME "device hostname"
 
-if [ -n "${WIFI_PSK:-}" ] && { [ "${#WIFI_PSK}" -lt 8 ] || [ "${#WIFI_PSK}" -gt 63 ]; }; then
-	printf 'error: WIFI_PSK must be 8-63 characters (got %s)\n' "${#WIFI_PSK}" >&2
+# Wi-Fi networks are numbered: WIFI_1_SSID/PSK/COUNTRY/HIDDEN. Lower numbers win
+# when several are in range, so list home first.
+WIFI_NETWORK_COUNT=0
+for i in 1 2 3 4 5 6 7 8; do
+	v="WIFI_${i}_SSID"
+	ssid="${!v:-}"
+	[ -n "$ssid" ] || continue
+	WIFI_NETWORK_COUNT=$((WIFI_NETWORK_COUNT + 1))
+	v="WIFI_${i}_PSK"
+	psk="${!v:-}"
+	if [ -z "$psk" ]; then
+		printf 'error: WIFI_%s_SSID is set but WIFI_%s_PSK is empty\n' "$i" "$i" >&2
+		errors=$((errors + 1))
+	elif [ "${#psk}" -lt 8 ] || [ "${#psk}" -gt 63 ]; then
+		printf 'error: WIFI_%s_PSK must be 8-63 characters (got %s)\n' "$i" "${#psk}" >&2
+		errors=$((errors + 1))
+	fi
+	v="WIFI_${i}_COUNTRY"
+	country="${!v:-}"
+	case "$country" in
+		'' ) : ;;
+		[a-zA-Z][a-zA-Z] ) : ;;
+		* ) printf 'error: WIFI_%s_COUNTRY must be a 2-letter code or empty (got %s)\n' "$i" "$country" >&2
+		    errors=$((errors + 1)) ;;
+	esac
+done
+[ "$WIFI_NETWORK_COUNT" -gt 0 ] || {
+	printf 'error: no Wi-Fi network configured (set WIFI_1_SSID and WIFI_1_PSK)\n' >&2
 	errors=$((errors + 1))
-fi
+}
+
 case "${WPA_COUNTRY:-}" in
 	"" ) : ;;
 	[a-zA-Z][a-zA-Z] ) WPA_COUNTRY="$(printf '%s' "$WPA_COUNTRY" | tr '[:lower:]' '[:upper:]')" ;;
@@ -166,26 +190,40 @@ ROOTFS_READONLY='$ROOTFS_READONLY'
 EOF
 chmod 644 "$FILES_DIR/site.env"
 
-# --- Wi-Fi profile ---------------------------------------------------------
-NM_UUID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-cat >"$FILES_DIR/wifi.nmconnection" <<EOF
+# --- Wi-Fi profiles ---------------------------------------------------------
+# One NetworkManager keyfile per network, with a priority that follows the
+# numbering in .env: when both are in range the lower number wins, and NM falls
+# through to the next one if activation fails (default autoconnect-retries).
+WIFI_SUMMARY=""
+rm -f "$FILES_DIR"/rpi-kiosk-wifi-*.nmconnection "$FILES_DIR"/wifi-*.nmconnection "$FILES_DIR"/wifi.nmconnection "$FILES_DIR"/wifi-regdom
+for i in 1 2 3 4 5 6 7 8; do
+	v="WIFI_${i}_SSID"
+	ssid="${!v:-}"
+	[ -n "$ssid" ] || continue
+	v="WIFI_${i}_PSK"
+	psk="${!v:-}"
+	v="WIFI_${i}_COUNTRY"
+	country="${!v:-}"
+	v="WIFI_${i}_HIDDEN"
+	hidden="${!v:-false}"
+
+	cat >"$FILES_DIR/rpi-kiosk-wifi-${i}.nmconnection" <<EOF
 [connection]
-id=rpi-kiosk-wifi
-uuid=$NM_UUID
+id=rpi-kiosk-wifi-${i}
+uuid=$(python3 -c 'import uuid; print(uuid.uuid4())')
 type=wifi
 autoconnect=true
-autoconnect-priority=100
-autoconnect-retries=0
+autoconnect-priority=$((100 - i))
 
 [wifi]
 mode=infrastructure
-ssid=$WIFI_SSID
-hidden=$WIFI_HIDDEN
+ssid=${ssid}
+hidden=${hidden}
 powersave=2
 
 [wifi-security]
 key-mgmt=wpa-psk
-psk=$WIFI_PSK
+psk=${psk}
 
 [ipv4]
 method=auto
@@ -194,7 +232,20 @@ method=auto
 method=auto
 addr-gen-mode=default
 EOF
-chmod 600 "$FILES_DIR/wifi.nmconnection"
+	chmod 600 "$FILES_DIR/rpi-kiosk-wifi-${i}.nmconnection"
+
+	# Per-network regulatory domain: applied by an NM dispatcher script when
+	# this network comes up. Empty means "keep the boot-time WPA_COUNTRY".
+	if [ -n "$country" ]; then
+		printf 'rpi-kiosk-wifi-%s\t%s\n' "$i" "$(printf '%s' "$country" | tr '[:lower:]' '[:upper:]')" \
+			>>"$FILES_DIR/wifi-regdom"
+	fi
+
+	WIFI_SUMMARY="${WIFI_SUMMARY}${WIFI_SUMMARY:+, }${i}:${ssid}${country:+ (${country})}"
+done
+if [ -f "$FILES_DIR/wifi-regdom" ]; then
+	chmod 644 "$FILES_DIR/wifi-regdom"
+fi
 
 # --- NetworkManager + resolver policy --------------------------------------
 # With accept-dns the daemon rewrites /etc/resolv.conf itself; otherwise we
@@ -251,7 +302,7 @@ config rendered
   hostname    $TARGET_HOSTNAME
   image       $IMG_NAME-trixie-arm64.img.xz
   admin       $ADMIN_USER (ssh key only, password in $BUILD_DIR/admin-password)
-  wifi        $WIFI_SSID ($WPA_COUNTRY, wpa2-psk)
+  wifi        $WIFI_SUMMARY [boot regdom ${WPA_COUNTRY}]
   tailscale   ${TS_HOSTNAME} (auth key: $([ -n "${TS_AUTHKEY:-}" ] && echo present || echo MISSING))
   kiosk URL   $KIOSK_URL
   nightly     $KIOSK_NIGHTLY_RESTART

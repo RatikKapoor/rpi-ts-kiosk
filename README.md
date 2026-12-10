@@ -41,7 +41,9 @@ make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
 | Variable | Meaning |
 |---|---|
 | `TARGET_HOSTNAME` | device hostname and default tailnet name |
-| `WIFI_SSID` / `WIFI_PSK` | the WPA2 network to join on boot (`WPA_COUNTRY` must match) |
+| `WIFI_1_SSID` / `WIFI_1_PSK` | first choice network (`WIFI_2_*`, ..., up to 8) |
+| `WIFI_<n>_COUNTRY` | optional per-network regulatory domain override |
+| `WPA_COUNTRY` | the radio's boot-time regulatory domain |
 | `TS_AUTHKEY` | Tailscale auth key (reusable, non-ephemeral, ideally `tag:kiosk`) |
 | `KIOSK_URL` | page to display once the tailnet is up |
 | `SSH_PUBKEY` | your public key; SSH is key-only, and only reachable via the tailnet |
@@ -58,7 +60,8 @@ make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
 | `/usr/local/bin/kiosk-splash.py` | local status/redirect server |
 | `/usr/local/bin/kiosk-tailscale-up` | idempotent `tailscale up` with retries |
 | `/usr/local/bin/kiosk-watchdog` | restarts a wedged browser |
-| `/etc/NetworkManager/system-connections/rpi-kiosk-wifi.nmconnection` | Wi-Fi profile (0600) |
+| `/etc/NetworkManager/system-connections/rpi-kiosk-wifi-<n>.nmconnection` | Wi-Fi profiles, lowest number wins (0600) |
+| `/etc/NetworkManager/dispatcher.d/50-kiosk-regdom` | applies a per-network regulatory domain |
 | `/etc/tailscale/authkey` | auth key (0600, root) |
 
 Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
@@ -66,6 +69,17 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
 
 ## Design notes
 
+- **Several Wi-Fi networks, in priority order.** Each `WIFI_<n>_*` triple
+  becomes its own NetworkManager profile with `autoconnect-priority=100-n`, so
+  the first listed network wins when both are in range and NetworkManager falls
+  through to the next one if activation fails.
+- **One radio, one regulatory domain.** `WPA_COUNTRY` sets
+  `cfg80211.ieee80211_regdom` on the kernel command line at boot, which is what
+  the radio is calibrated for where the device lives. Setting
+  `WIFI_<n>_COUNTRY` adds a NetworkManager dispatcher hook that calls
+  `iw reg set <code>` when that specific network connects — same radio, so it
+  applies globally while connected (a vendor driver may ignore it; it then just
+  logs and continues).
 - **`cage`, not a desktop.** cage is a Wayland kiosk compositor that hosts one
   maximized client. `seatd` gives it the DRM device without a PAM session, so
   the kiosk is a plain system service — no getty autologin, no `graphical.target`.
@@ -107,7 +121,7 @@ Local recovery, if the kiosk is not on the tailnet: plug in a keyboard and use
 
 | Symptom | Cause / fix |
 |---|---|
-| Splash stops at "Wi-Fi" | wrong `WIFI_SSID`/`WIFI_PSK`, or `WPA_COUNTRY` does not match the regulatory domain — check `nmcli device` and `journalctl -u NetworkManager` |
+| Splash stops at "Wi-Fi" | wrong SSID/passphrase, or the AP uses a channel the boot regulatory domain does not allow — check `nmcli device`, `iw reg get`, and `journalctl -u NetworkManager` |
 | "Tailscale · needslogin" | auth key expired or revoked; check key expiry in the admin console (`tailscale up --auth-key=...`) |
 | "Target page: TLS/certificate error" | the clock check above it should be red; wait for NTP or fix `TIMEZONE_DEFAULT` |
 | "Target page: unreachable" | tailnet ACLs do not allow this node to reach the target, or MagicDNS is disabled |
