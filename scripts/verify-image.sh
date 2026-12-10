@@ -41,6 +41,27 @@ fi
 
 [ "$(uname -s)" = "Linux" ] || docker info >/dev/null 2>&1 || die "Docker is not running"
 
+# Loop devices are kernel-global in the Docker VM, and a killed container leaves
+# its mounts to be torn down after the process exits: detach anything still
+# pointing at our scratch image so later runs are not starved of loop nodes.
+detach_stale_loops() {
+	docker run --rm --privileged "$CONTAINER_IMAGE" bash -s >/dev/null 2>&1 <<'EOS' || true
+for n in $(seq 0 31); do
+	d="/sys/block/loop$n"
+	[ -e "$d" ] || continue
+	back=$(cat "$d/loop/backing_file" 2>/dev/null || true)
+	case "$back" in
+	*/verify.img*)
+		[ -e "/dev/loop$n" ] || mknod "/dev/loop$n" b 7 "$n" 2>/dev/null || continue
+		umount "/dev/loop$n" 2>/dev/null || true
+		losetup -d "/dev/loop$n" 2>/dev/null || true
+		;;
+	esac
+done
+EOS
+}
+trap detach_stale_loops EXIT
+
 echo ">> checking $RAW_IMG"
 docker run --rm --privileged \
 	-v "$(cd "$(dirname "$RAW_IMG")" && pwd)":/img:ro \
