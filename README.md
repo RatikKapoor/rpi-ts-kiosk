@@ -62,6 +62,11 @@ make flash DEVICE=/dev/rdiskN     # diskutil list to find the device
 | `/usr/local/share/kiosk/logo.png` | splash icon, white line art on transparent |
 | `/usr/local/bin/kiosk-tailscale-up` | idempotent `tailscale up` with retries |
 | `/usr/local/bin/kiosk-watchdog` | restarts a wedged browser |
+| `/usr/local/bin/kiosk-tv` | HDMI-CEC: wake the TV / select this input / standby / power state |
+| `/usr/local/bin/kiosk-cec` | turns TV-remote buttons into key presses and menu actions |
+| `/usr/local/bin/kiosk-cdp` | drives the browser on screen (navigate, reload, eval) |
+| `/usr/local/share/kiosk/menu.html` | on-screen menu: resume, reload, restart kiosk, reboot, power off |
+| `/etc/sudoers.d/kiosk-menu` | exactly three privileged commands for that menu (0440) |
 | `/usr/local/bin/kiosk-health-log` | boot / clean-shutdown / undervoltage record (`/var/lib/kiosk/health.log`) |
 | `/etc/NetworkManager/system-connections/rpi-kiosk-wifi-<n>.nmconnection` | Wi-Fi profiles, lowest number wins (0600) |
 | `/etc/NetworkManager/dispatcher.d/50-kiosk-regdom` | applies a per-network regulatory domain |
@@ -114,6 +119,14 @@ Units: `kiosk.service`, `kiosk-splash.service`, `kiosk-tailscale-up.service`,
   white, everything else transparent) at the size the splash page uses.
   Credentials in `KIOSK_URL` query parameters (`pwd`, `token`, ...) are masked
   on the splash page, which anyone standing in front of the kiosk can read.
+- **CEC is done in userspace.** The kernel is supposed to turn CEC UI commands
+  into key events, but it drops them on this platform even with every
+  prerequisite in place (`Allow RC Passthrough` set, `rc0: protocols=[cec]`,
+  `rc-cec` keymap registered, the right input device). `kiosk-cec` therefore
+  reads the CEC traffic itself (`cec-ctl --wait-for-msgs`, the unprivileged
+  follower path) and synthesises key presses with `wtype`. Presses stay open
+  until their `RELEASED` arrives, so the repeat `PRESSED` messages a TV sends on
+  a slightly longer tap do not move the menu twice.
 - **Failure recovery.** `kiosk.service` is `Restart=always`; a watchdog timer
   restarts the browser after 3 bad checks; a nightly restart bounds leaks;
   `RuntimeWatchdogSec=60` reboots a hung board if the SoC watchdog is present.
@@ -125,6 +138,24 @@ SSH (over the tailnet only):
 ```bash
 ssh admin@<TARGET_HOSTNAME>           # key-only auth
 sudo journalctl -u kiosk -u kiosk-splash -f
+```
+
+Control the television (works over SSH):
+
+```bash
+ssh admin@froggy-kiosk kiosk-tv on        # wake the TV and switch it to this input
+ssh admin@froggy-kiosk kiosk-tv status    # ask the TV for its power state
+ssh admin@froggy-kiosk kiosk-tv standby   # put the TV into standby
+```
+
+The TV remote drives the kiosk: arrows/OK/digits/media keys are forwarded to the
+page, and the menu-ish buttons (`root menu`, `setup menu`, `contents menu`,
+`display information`, `exit`) open an on-screen menu with *Resume stream*,
+*Wake the TV*, *Reload the page*, *Restart the kiosk*, *Reboot* and *Power off*.
+The same actions are reachable from anywhere on the tailnet:
+
+```bash
+curl -X POST http://froggy-kiosk:8099/api/menu/reload      # also: tv-on, restart-kiosk, reboot, poweroff
 ```
 
 Change the displayed page without rebuilding:
@@ -151,6 +182,9 @@ Local recovery, if the kiosk is not on the tailnet: plug in a keyboard and use
 | GPU process restart loop (`gl=none,angle=none not found`) | remove `--use-gl=egl` from `KIOSK_CHROMIUM_FLAGS`; Chromium 156 only accepts ANGLE backends |
 | Page reloads itself a few seconds after boot | the NTP clock jump (see above); fixed by the clock gate, `grep -i "time jump" /var/log/syslog`-style check: `journalctl -u tailscaled -b \| grep time-jump` |
 | Did the board reset itself? | `sudo cat /var/lib/kiosk/health.log` — `previous_shutdown=unclean` means watchdog reset or power loss, not a browser problem |
+| TV remote does nothing | `sudo cec-ctl -d /dev/cec0 --logical-addresses` should show `Allow RC Passthrough`; set `KIOSK_CEC_DEBUG=1` in `kiosk.env` to log every raw CEC message |
+| Menu jumps two items per press | the TV is repeating `PRESSED`; raise the debounce in `kiosk-cec` (`DEBOUNCE_S`) |
+| Page too small / fills a quarter of a 4K TV | `KIOSK_DEVICE_SCALE_FACTOR=2` for readability; keep `KIOSK_OUTPUT_SCALE=1`, Chromium ignores wl_output scale and a compositor scale pins the page to a corner |
 | Cursor never disappears | `KIOSK_CURSOR_HIDE_MS` is `0`/empty, or the pointer device keeps reporting motion |
 | No icon on the splash page | `/usr/local/share/kiosk/logo.png` is missing; `curl -I 127.0.0.1:8099/logo.png` should return 200 |
 | Video stutters | drop `--enable-features=VaapiVideoDecoder` from `KIOSK_CHROMIUM_FLAGS` |

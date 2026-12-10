@@ -112,10 +112,28 @@ contains "$ROOT/usr/local/share/kiosk/splash.html" 'src="/logo.png"' "splash pag
 contains "$ROOT/usr/local/bin/kiosk-splash.py" '"/logo.png"' "splash server serves the logo"
 
 echo ">> runtime packages"
-for bin in /usr/bin/sway /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3 /usr/sbin/iw; do
+for bin in /usr/bin/sway /usr/bin/chromium /usr/bin/tailscale /usr/sbin/seatd /usr/bin/python3 \
+	/usr/sbin/iw /usr/bin/wtype /usr/bin/cec-ctl; do
 	exists "$ROOT$bin" "$bin"
 done
 [ -e "$ROOT/usr/bin/cage" ] && fail "cage is still installed alongside sway" || ok "no leftover cage";
+
+echo ">> HDMI-CEC"
+for bin in kiosk-tv kiosk-cec kiosk-cec-device kiosk-cdp; do
+	[ -x "$ROOT/usr/local/bin/$bin" ] && ok "$bin is executable" || fail "$bin missing or not executable"
+done
+exists "$ROOT/usr/local/share/kiosk/menu.html" "on-screen menu page"
+contains "$ROOT/usr/local/bin/kiosk-cec" 'USER_CONTROL_PRESSED' "cec bridge parses remote presses"
+contains "$ROOT/usr/local/bin/kiosk-cec" 'wait-for-msgs' "cec bridge uses the unprivileged receive path"
+# The menu can restart the kiosk and power the device off, so the sudo rule has
+# to be exactly the three commands and 0440.
+SUDO="$ROOT/etc/sudoers.d/kiosk-menu"
+exists "$SUDO" "menu sudoers rule"
+mode_is "$SUDO" "440" "menu sudoers rule permissions"
+contains "$SUDO" 'NOPASSWD: /usr/bin/systemctl restart kiosk\.service, /usr/sbin/reboot, /usr/sbin/poweroff' \
+	"sudoers rule is limited to the three menu actions"
+contains "$ROOT/etc/kiosk/kiosk.env" '^KIOSK_DEVICE_SCALE_FACTOR=[0-9.]+' \
+	"chromium device scale factor is configurable"
 
 echo ">> kiosk session"
 contains "$ROOT/usr/local/bin/kiosk-session" 'sway' "kiosk-session starts sway"
@@ -219,7 +237,8 @@ contains "$ROOT/etc/ssh/sshd_config" '^PasswordAuthentication no' "ssh is key-on
 echo ">> enabled units"
 WANTS="$ROOT/etc/systemd/system/multi-user.target.wants"
 TIMERS="$ROOT/etc/systemd/system/timers.target.wants"
-for unit in kiosk.service kiosk-splash.service kiosk-tailscale-up.service seatd.service ssh.service tailscaled.service; do
+for unit in kiosk.service kiosk-splash.service kiosk-tailscale-up.service kiosk-cec.service \
+	seatd.service ssh.service tailscaled.service; do
 	[ -L "$WANTS/$unit" ] && ok "$unit enabled" || fail "$unit not enabled"
 done
 for unit in kiosk-watchdog.timer kiosk-nightly.timer kiosk-power.timer; do
